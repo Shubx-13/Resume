@@ -972,8 +972,8 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
 @media (max-width: 900px) {
     .hero-section, .manifesto-layout, .contact-section { grid-template-columns: 1fr; }
     .hero-section { min-height: auto; padding-top: 70px; padding-bottom: 62px; }
-    .hero-photo-link { width: min(500px, 100%); }
-    .hero-quote { position: static; width: min(520px, 92%); margin: -78px 0 0 auto; }
+    .hero-photo-link { width: min(480px, 100%); justify-self: center; margin-inline: auto; }
+    .hero-quote { position: relative; right: auto; bottom: auto; z-index: 2; width: min(480px, 100%); justify-self: center; margin: -100px auto 0; }
     .project-content { grid-template-columns: 1fr; gap: 30px; }
     .manifesto-photo-link { width: min(100%, 480px); justify-self: center; margin-inline: auto; }
     .manifesto-photo-frame { width: 100%; height: auto; aspect-ratio: 7 / 8; margin-inline: auto; }
@@ -1018,7 +1018,7 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     h2 { font-size: clamp(39px, 12vw, 55px); }
     .hero-section { gap: 38px; padding-top: 65px; padding-bottom: 110px; }
     .hero-copy, .hero-introduction, .hero-quote, .achievement-card h3 { overflow-wrap: anywhere; }
-    .hero-quote { position: static; width: auto; margin-top: -104px; font-size: 21px; }
+    .hero-quote { position: relative; right: auto; bottom: auto; z-index: 2; width: min(480px, 100%); margin: -74px auto 0; font-size: 21px; }
     .story-content, .story-points, .strengths-list, .experiment-list { grid-template-columns: 1fr; }
     .story-content, .story-points { gap: 20px; }
     .achievement-card { align-items: flex-start; flex-direction: column; }
