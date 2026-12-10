@@ -34,7 +34,7 @@ setInterval(updateCountdown, 1000);
 const navigationLinks = document.querySelectorAll(".site-nav a[href^='#']");
 
 // This collects the sections that can activate a navigation link while scrolling.
-const observedSections = document.querySelectorAll("#story, #work, #experience, #experiments, #path, #philosophy, #contact, #manifesto");
+const observedSections = document.querySelectorAll("#story, #strengths, #work, #experience, #experiments, #path, #philosophy, #contact, #manifesto");
 
 // This updates navigation colour so visitors know where they are on the page.
 function setActiveNavigation(sectionId) {
