@@ -539,16 +539,30 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     track.appendChild(lens);
 
     DOCK_ITEMS.forEach((item) => {
-        const a = document.createElement("a");
-        a.className = "mob-dock-item";
-        a.href = item.href;
-        a.draggable = false;
-        a.dataset.dockTarget = item.id;
-        a.innerHTML = `${item.icon}<span>${item.label}</span>`;
-        track.appendChild(a);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mob-dock-item";
+        btn.draggable = false;
+        btn.dataset.dockTarget = item.id;
+        btn.setAttribute("aria-label", `Jump to ${item.label}`);
+        btn.innerHTML = `${item.icon}<span>${item.label}</span>`;
+        track.appendChild(btn);
     });
 
-    track.addEventListener("dragstart", (event) => event.preventDefault());
+    const preventNativePopup = (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+    };
+    dock.addEventListener("contextmenu", preventNativePopup);
+    dock.addEventListener("dragstart", preventNativePopup);
+    dock.addEventListener("selectstart", preventNativePopup);
+
+    document.addEventListener("contextmenu", (event) => {
+        if (window.innerWidth > 1100) return;
+        if (event.target.closest("#mobile-bottom-dock, img, .hero-photo-link, .contact-photo-link, .manifesto-photo-link, .foundation-image-link, .revision-preview")) {
+            event.preventDefault();
+        }
+    });
 
     dock.appendChild(track);
     document.body.appendChild(dock);
@@ -569,8 +583,13 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     let autoPanRaf = 0;
     let scrollSpyRaf = 0;
 
+    function getDockContentWidth() {
+        const lastTab = tabs[tabs.length - 1];
+        return lastTab ? (lastTab.offsetLeft + lastTab.offsetWidth) : track.clientWidth;
+    }
+
     function updateDockScrollMask() {
-        dock.classList.toggle("is-scrollable", track.scrollWidth > track.clientWidth + 4);
+        dock.classList.toggle("is-scrollable", getDockContentWidth() > track.clientWidth + 4);
     }
 
     function setLensRect(leftPx, widthPx, opts = {}) {
@@ -611,7 +630,7 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
 
     function centerTabInTrack(tabEl, instant = false) {
         if (!tabEl || isSwipingTrack || (dragState && dragState.scrubbing) || window.innerWidth > 1100) return;
-        const maxScroll = track.scrollWidth - track.clientWidth;
+        const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
         if (maxScroll <= 2) return;
         const desired = tabEl.offsetLeft - (track.clientWidth - tabEl.offsetWidth) / 2;
         const clamped = Math.max(0, Math.min(maxScroll, desired));
@@ -704,15 +723,15 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     function updateScrubLens(clientX, stretchAmount = 0) {
         if (!dragState) return;
         const trackRect = track.getBoundingClientRect();
-        const nearest = findNearestTabByClientX(clientX);
+        const clampedClientX = Math.max(trackRect.left, Math.min(trackRect.right, clientX));
+        const nearest = findNearestTabByClientX(clampedClientX);
         const sampleW = (nearest && nearest.offsetWidth) || 62;
-        const rawLeft = (clientX - trackRect.left) + track.scrollLeft - sampleW / 2;
-        const maxLeft = Math.max(0, track.scrollWidth - sampleW);
-        let rubberLeft = rawLeft;
-        if (rawLeft < 0) rubberLeft = rawLeft * 0.24;
-        else if (rawLeft > maxLeft) rubberLeft = maxLeft + (rawLeft - maxLeft) * 0.24;
+        const contentW = getDockContentWidth();
+        const maxLeft = Math.max(0, contentW - sampleW);
+        const rawLeft = (clampedClientX - trackRect.left) + track.scrollLeft - sampleW / 2;
+        const clampedLeft = Math.max(0, Math.min(maxLeft, rawLeft));
 
-        setLensRect(rubberLeft, sampleW, {
+        setLensRect(clampedLeft, sampleW, {
             instant: false,
             sx: Number((1 + stretchAmount).toFixed(3)),
             sy: Number((1 - stretchAmount * 0.35).toFixed(3))
@@ -740,7 +759,7 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         autoPanRaf = 0;
         if (!dragState || !dragState.scrubbing) return;
         const trackRect = track.getBoundingClientRect();
-        const maxScroll = track.scrollWidth - track.clientWidth;
+        const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
         if (maxScroll > 2) {
             const relX = dragState.lastX - trackRect.left;
             const edgeZone = 44;
