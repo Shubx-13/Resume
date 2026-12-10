@@ -16,7 +16,39 @@
             --accent: #e86a33;
         }
 
-        * { box-sizing: border-box; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+        a, button, .zoom-control, .viewer-back {
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+        }
+
+        :where(a, button, .zoom-control, .viewer-back):focus:not(:focus-visible) {
+            outline: none !important;
+        }
+
+        a:focus-visible, button:focus-visible {
+            outline: 2px solid var(--accent);
+            outline-offset: 4px;
+        }
+
+        @media (hover: none), (pointer: coarse) {
+            a:focus, a:focus-visible, button:focus, button:focus-visible {
+                outline: none !important;
+            }
+            .zoom-control:hover {
+                color: var(--paper);
+                border-color: var(--line);
+                transform: none;
+            }
+            .zoom-control:active,
+            .viewer-back:active {
+                transform: scale(0.95) !important;
+            }
+        }
 
         body {
             min-height: 100vh;
@@ -132,19 +164,21 @@
 
         @media (max-width: 720px) {
             .viewer-header { align-items: flex-start; flex-wrap: wrap; gap: 10px; padding: 14px 16px; }
-            .viewer-actions { width: 100%; flex-wrap: wrap; }
-            .viewer-stage { padding: 142px 14px 20px; }
+            .viewer-actions { width: 100%; flex-wrap: wrap; gap: 8px; }
+            .viewer-stage { padding: 136px 12px 20px; }
+            .viewer-canvas { padding: 14px; }
             .viewer-note { display: none; }
-            .viewer-back { padding: 8px 10px; font-size: 12px; }
+            .viewer-back { padding: 8px 12px; font-size: 12px; }
         }
 
         @media (max-width: 420px) {
-            .viewer-header { padding: 12px; }
-            .viewer-title { font-size: 19px; }
+            .viewer-header { padding: 12px 14px; }
+            .viewer-title { font-size: 18px; line-height: 1.25; }
             .viewer-actions { gap: 6px; }
             .zoom-control { width: 32px; height: 32px; }
             .zoom-level { min-width: 38px; }
-            .viewer-stage { padding: 132px 12px 16px; }
+            .viewer-stage { padding: 128px 10px 16px; }
+            .viewer-canvas { padding: 10px; }
         }
     </style>
 </head>
@@ -159,7 +193,7 @@
             <span class="zoom-level" id="zoom-level">100%</span>
             <button class="zoom-control" id="zoom-in" type="button" aria-label="Zoom in">+</button>
             <button class="viewer-back" id="zoom-reset" type="button">fit to screen</button>
-            <a class="viewer-back" href="index.html">back ↗</a>
+            <a class="viewer-back" id="viewer-back" href="index.html">back ↗</a>
         </div>
     </header>
 
@@ -173,23 +207,29 @@
         const certificates = {
             badminton: {
                 title: "District-level badminton · third place",
-                image: "images/badminton-certificate.jpg"
+                image: "images/badminton-certificate.jpg",
+                defaultSection: "story"
             },
             uniquelaw: {
                 title: "UniqueLaw.in · certificate of selection",
-                image: "images/internship-certificate-1.png"
+                image: "images/internship-certificate-1.png",
+                defaultSection: "experience"
             },
             best7product: {
                 title: "Best7product · certificate of selection",
-                image: "images/internship-certificate-2.png"
+                image: "images/internship-certificate-2.png",
+                defaultSection: "experience"
             }
         };
 
-        const certificateKey = new URLSearchParams(window.location.search).get("certificate");
+        const searchParams = new URLSearchParams(window.location.search);
+        const certificateKey = searchParams.get("certificate");
         const certificate = certificates[certificateKey] || certificates.badminton;
+        const header = document.querySelector(".viewer-header");
         const image = document.querySelector("#certificate-image");
         const stage = document.querySelector(".viewer-stage");
         const zoomLevel = document.querySelector("#zoom-level");
+        const backButton = document.querySelector("#viewer-back");
         let baseWidth = 0;
         let zoom = 1;
         let dragStart = null;
@@ -199,9 +239,64 @@
         image.src = certificate.image;
         image.alt = certificate.title;
 
+        function resolveReturnHref() {
+            let section = searchParams.get("from") || "";
+            let returnY = searchParams.has("y") ? Number(searchParams.get("y")) : NaN;
+            if (!section || !Number.isFinite(returnY)) {
+                try {
+                    const saved = JSON.parse(localStorage.getItem("shubham_cert_return_v1") || "null");
+                    if (saved) {
+                        if (!section && saved.section) section = saved.section;
+                        if (!Number.isFinite(returnY) && Number.isFinite(Number(saved.y))) returnY = Number(saved.y);
+                    }
+                } catch {
+                    /* ignore storage unavailability */
+                }
+            }
+            if (!section) section = certificate.defaultSection || "story";
+            const query = Number.isFinite(returnY) && returnY >= 0 ? `?returnY=${Math.round(returnY)}` : "";
+            return `index.html${query}#${section}`;
+        }
+
+        const returnHref = resolveReturnHref();
+        if (backButton) {
+            backButton.href = returnHref;
+            backButton.addEventListener("click", (event) => {
+                event.preventDefault();
+                try {
+                    if (window.opener && !window.opener.closed) {
+                        window.opener.focus();
+                        window.close();
+                    } else if (window.history.length <= 1) {
+                        window.close();
+                    }
+                } catch {
+                    /* fall through to exact-position redirect */
+                }
+                window.setTimeout(() => {
+                    if (!window.closed) {
+                        window.location.replace(returnHref);
+                    }
+                }, 120);
+            });
+        }
+
+        function syncStageOffset() {
+            if (!header) return;
+            if (window.innerWidth <= 720) {
+                stage.style.paddingTop = `${header.offsetHeight + 14}px`;
+            } else {
+                stage.style.paddingTop = "";
+            }
+        }
+
         function fitCertificate() {
-            const availableWidth = Math.max(stage.clientWidth - 80, 260);
-            const availableHeight = Math.max(stage.clientHeight - 80, 260);
+            syncStageOffset();
+            if (!image.naturalWidth || !image.naturalHeight) return;
+            image.style.width = "0px";
+            const horizontalPad = window.innerWidth <= 640 ? 36 : 80;
+            const availableWidth = Math.max(stage.clientWidth - horizontalPad, 160);
+            const availableHeight = Math.max(stage.clientHeight - (window.innerWidth <= 720 ? header.offsetHeight + 36 : 80), 200);
             const fitScale = Math.min(availableWidth / image.naturalWidth, availableHeight / image.naturalHeight, 1);
             baseWidth = Math.round(image.naturalWidth * fitScale);
             zoom = 1;
@@ -219,6 +314,7 @@
             updateZoom();
         }
 
+        syncStageOffset();
         image.addEventListener("load", fitCertificate);
         window.addEventListener("resize", fitCertificate);
         document.querySelector("#zoom-in").addEventListener("click", () => changeZoom(0.15));

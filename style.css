@@ -40,8 +40,40 @@ a { color: inherit; }
 /* This keeps Firefox selection styling consistent with other browsers. */
 ::-moz-selection { color: #fff7f2; background: rgba(232, 106, 51, 0.52); }
 
-/* This makes keyboard navigation visible. */
-a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+/* This prevents browser tap-highlight blue flashes while keeping touch scrolling responsive. */
+*, *::before, *::after { -webkit-tap-highlight-color: transparent; }
+
+/* This keeps interactive taps crisp and free of unwanted browser callout or focus boxes. */
+a, button, [role="button"], [tabindex], .stall-flip, .hero-photo-link, .contact-photo-link,
+.manifesto-photo-link, .foundation-image-link, .revision-preview, .certificate-button,
+.experience-certificate, .project-link, .footer-signature, .countdown-wrap, .mob-dock-item {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+
+/* This suppresses mouse/tap click outlines while preserving keyboard navigation rings. */
+:where(a, button, [role="button"], [tabindex], .stall-flip, .hero-photo-link, .contact-photo-link, .manifesto-photo-link, .foundation-image-link, .revision-preview, .certificate-button, .experience-certificate, .project-link, .footer-signature, .countdown-wrap, .mob-dock-item):focus:not(:focus-visible) {
+    outline: none !important;
+}
+
+/* This stops long-press blue text selection highlights on buttons and interactive cards. */
+:where(button, .certificate-button, .experience-certificate, .project-link, .contact-links a, .footer-signature, #back-to-top, .stall-flip, .site-nav a, .mob-dock-item) {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+}
+
+/* This makes keyboard navigation visible in the portfolio orange accent. */
+a:focus-visible, button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+
+/* This disables leftover touch focus rings and sticky hover highlights on mobile devices. */
+@media (hover: none), (pointer: coarse) {
+    a:focus, a:focus-visible, button:focus, button:focus-visible,
+    [role="button"]:focus, [role="button"]:focus-visible,
+    [tabindex]:focus, [tabindex]:focus-visible {
+        outline: none !important;
+    }
+}
 
 /* This anchors the page name and initial navigation at the top. */
 .site-header {
@@ -599,8 +631,11 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
 /* This hides the countdown explanation until the timer is explored. */
 .countdown-tooltip { position: absolute; bottom: calc(100% + 12px); left: 0; width: 235px; padding: 10px 12px; color: var(--paper); background: var(--surface); border: 1px solid var(--accent); border-radius: 10px; font-size: 12px; line-height: 1.4; opacity: 0; pointer-events: none; transform: translateY(7px); transition: opacity 0.2s ease, transform 0.2s ease; }
 
-/* This reveals the IPMAT context on timer hover. */
-.countdown-wrap:hover .countdown-tooltip { opacity: 1; transform: translateY(0); }
+/* This reveals the IPMAT context on timer hover or explicit tap toggle. */
+.countdown-wrap:hover .countdown-tooltip,
+.countdown-wrap.is-tooltip-open .countdown-tooltip { opacity: 1; transform: translateY(0); }
+
+.countdown-wrap.is-tooltip-open .countdown-tooltip { pointer-events: auto; }
 
 /* This centres the handwritten personal closing. */
 .footer-signature { justify-self: center; margin: 0; padding: 0; color: #ff684b; background: transparent; border: 0; cursor: pointer; font-family: "Caveat", cursive; font-size: 32px; font-weight: 600; letter-spacing: 0.01em; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 7px; }
@@ -623,20 +658,252 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
 /* This makes the back-to-top action feel like an action. */
 .site-footer > a:hover { color: var(--accent); transform: translateY(-3px); }
 
-/* This keeps the full navigation touch-friendly on laptops where a sidebar would crowd the content. */
+/* This hides the mobile Apple Liquid Glass dock on desktop widths (>= 1101px). */
+.mobile-bottom-dock { display: none; }
+
+/* This transitions <= 1100px to the clean left header and sliding Apple Liquid Glass bottom dock. */
 @media (max-width: 1100px) {
-    .site-header { align-items: flex-start; flex-direction: column; gap: 10px; padding: 15px max(24px, calc((100vw - var(--content-width)) / 2)); }
-    .site-nav { width: 100%; flex-wrap: wrap; gap: 7px 17px; }
+    .site-nav { display: none !important; }
+
+    .site-header,
+    .site-header.nav-sidebar {
+        position: sticky;
+        top: 0;
+        right: auto;
+        left: auto;
+        z-index: 60;
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        justify-content: flex-start;
+        width: 100%;
+        padding: 15px max(24px, calc((100vw - var(--content-width)) / 2));
+        background: rgba(12, 12, 12, 0.86);
+        backdrop-filter: blur(18px) saturate(160%);
+        -webkit-backdrop-filter: blur(18px) saturate(160%);
+        border: 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 0;
+        box-shadow: none;
+        transform: translate3d(0, 0, 0);
+        animation: none;
+        transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+        will-change: transform, opacity;
+    }
+
+    .site-header.nav-sidebar .site-name { display: inline-block; }
+
+    .site-header.is-header-hidden {
+        transform: translate3d(0, -108%, 0);
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    /* Fixes asymmetric 120px right dent when the desktop sidebar is off (901px-1100px). */
+    .contact-section { width: 100%; }
+
+    /* Adds generous bottom clearance so the floating glass dock never covers the footer. */
+    .site-footer { padding-bottom: calc(118px + env(safe-area-inset-bottom)); }
+
+    /* Gives tablets headroom above faces in the Class 9 & 11 flip card. */
+    .stall-flip .class9-photo { object-position: center 20%; }
+    .stall-flip .class11-photo { object-position: center 22%; }
+
+    /* Floating Apple Liquid Glass Bottom Navigation Capsule */
+    .mobile-bottom-dock {
+        position: fixed;
+        left: 50%;
+        bottom: max(14px, env(safe-area-inset-bottom));
+        transform: translate3d(-50%, 0, 0);
+        z-index: 75;
+        display: block;
+        width: min(calc(100% - 20px), 680px);
+        padding: 5px;
+        border-radius: 999px;
+        background: linear-gradient(180deg, rgba(36, 33, 33, 0.64) 0%, rgba(13, 13, 15, 0.82) 100%);
+        backdrop-filter: blur(26px) saturate(195%) brightness(1.06);
+        -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(1.06);
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow:
+            0 18px 44px rgba(0, 0, 0, 0.68),
+            0 2px 20px rgba(232, 106, 51, 0.12),
+            inset 0 1.25px 0.75px rgba(255, 255, 255, 0.34),
+            inset 0 -1px 0.75px rgba(255, 255, 255, 0.08);
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        transition:
+            transform 360ms cubic-bezier(0.22, 1.25, 0.36, 1),
+            box-shadow 320ms ease,
+            border-color 300ms ease;
+    }
+
+    .mobile-bottom-dock.is-lifted {
+        transform: translate3d(-50%, 0, 0) scale(1.015);
+        border-color: rgba(255, 255, 255, 0.26);
+        box-shadow:
+            0 22px 52px rgba(0, 0, 0, 0.76),
+            0 0 28px rgba(232, 106, 51, 0.2),
+            inset 0 1.5px 1px rgba(255, 255, 255, 0.48),
+            inset 0 -1px 1px rgba(255, 255, 255, 0.12);
+    }
+
+    .mob-dock-track {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        border-radius: 999px;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        overscroll-behavior-x: contain;
+        touch-action: pan-x;
+        scroll-behavior: smooth;
+    }
+
+    .mob-dock-track::-webkit-scrollbar { display: none; }
+
+    .mobile-bottom-dock.is-scrollable .mob-dock-track {
+        -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 16px, #000 calc(100% - 16px), transparent 100%);
+        mask-image: linear-gradient(90deg, transparent 0%, #000 16px, #000 calc(100% - 16px), transparent 100%);
+    }
+
+    .mob-dock-lens {
+        position: absolute;
+        top: 0;
+        left: 0;
+        width: 62px;
+        height: 100%;
+        border-radius: 999px;
+        pointer-events: none;
+        z-index: 1;
+        opacity: 0;
+        transform-origin: center center;
+        transform:
+            translate3d(var(--lens-x, 0px), var(--lens-y, 0px), 0)
+            scale(calc(var(--lens-sx, 1) * var(--glass-lift, 1)), calc(var(--lens-sy, 1) * var(--glass-lift, 1)));
+        background: linear-gradient(
+            165deg,
+            rgba(255, 255, 255, 0.30) 0%,
+            rgba(232, 106, 51, 0.36) 46%,
+            rgba(232, 106, 51, 0.20) 100%
+        );
+        box-shadow:
+            inset 0 1.5px 1px rgba(255, 255, 255, 0.62),
+            inset 0 -1.25px 1px rgba(255, 255, 255, 0.16),
+            inset 2px 0 8px rgba(232, 106, 51, 0.2),
+            inset -2px 0 8px rgba(232, 106, 51, 0.14),
+            0 6px 18px rgba(0, 0, 0, 0.42),
+            0 0 22px rgba(232, 106, 51, 0.22);
+        transition:
+            transform 380ms cubic-bezier(0.22, 1.18, 0.36, 1),
+            width 320ms cubic-bezier(0.22, 1.15, 0.36, 1),
+            opacity 200ms ease,
+            box-shadow 280ms ease,
+            background 280ms ease;
+        will-change: transform, width;
+    }
+
+    .mob-dock-lens::before {
+        content: "";
+        position: absolute;
+        inset: 1.5px 6px auto 6px;
+        height: 44%;
+        border-radius: 999px;
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.42) 0%, rgba(255, 255, 255, 0) 100%);
+        pointer-events: none;
+    }
+
+    .mob-dock-lens::after {
+        content: "";
+        position: absolute;
+        inset: auto 10px 1.5px 10px;
+        height: 22%;
+        border-radius: 999px;
+        background: radial-gradient(ellipse at 50% 100%, rgba(232, 106, 51, 0.48), rgba(232, 106, 51, 0) 74%);
+        pointer-events: none;
+    }
+
+    .mob-dock-lens.is-ready { opacity: 1; }
+    .mob-dock-lens.is-instant { transition: opacity 120ms ease; }
+
+    .mobile-bottom-dock.is-lifted .mob-dock-lens {
+        --glass-lift: 1.07;
+        --lens-y: -1px;
+        box-shadow:
+            inset 0 2px 1.5px rgba(255, 255, 255, 0.78),
+            inset 0 -1.5px 1.5px rgba(255, 255, 255, 0.22),
+            0 10px 24px rgba(0, 0, 0, 0.52),
+            0 0 26px rgba(232, 106, 51, 0.32);
+    }
+
+    .mobile-bottom-dock.is-gliding .mob-dock-lens {
+        --glass-lift: 1.06;
+        --lens-sx: 1.07;
+        --lens-sy: 0.95;
+    }
+
+    .mob-dock-item {
+        position: relative;
+        z-index: 2;
+        flex: 0 0 auto;
+        min-width: 60px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        min-height: 48px;
+        padding: 6px 10px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: rgba(220, 216, 214, 0.72);
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        line-height: 1.1;
+        text-decoration: none;
+        text-transform: lowercase;
+        white-space: nowrap;
+        cursor: pointer;
+        -webkit-tap-highlight-color: transparent;
+        touch-action: pan-x manipulation;
+        transition:
+            color 260ms ease,
+            transform 340ms cubic-bezier(0.22, 1.32, 0.36, 1);
+    }
+
+    .mob-dock-item > *,
+    .mob-dock-item * { pointer-events: none; }
+
+    .mob-dock-item svg {
+        width: 17px;
+        height: 17px;
+        transition: transform 340ms cubic-bezier(0.22, 1.32, 0.36, 1), stroke-width 240ms ease;
+    }
+
+    .mob-dock-item.is-active {
+        color: #ffffff;
+        transform: scale(1.04) translateY(-0.5px);
+        text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
+    }
+
+    .mob-dock-item.is-active svg {
+        stroke-width: 2.25;
+        transform: scale(1.06);
+    }
+
+    .mob-dock-item.is-pressing {
+        transform: scale(0.92) translateY(1px);
+        transition-duration: 120ms;
+    }
 }
 
-/* This prevents the desktop rail treatment from colliding with compact laptop layouts. */
-@media (min-width: 901px) and (max-width: 1100px) {
-    .site-header.nav-sidebar { position: sticky; top: 0; right: auto; left: auto; width: 100%; padding: 15px max(24px, calc((100vw - var(--content-width)) / 2)); background: rgba(12, 12, 12, 0.96); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; box-shadow: none; transform: none; animation: none; }
-    .site-header.nav-sidebar .site-name { display: block; }
-    .site-header.nav-sidebar .site-nav { align-items: flex-start; flex-direction: row; gap: 7px 17px; }
-    .site-header.nav-sidebar .site-nav a { padding: 0; border-radius: 0; font-size: 14px; }
-    .site-header.nav-sidebar .site-nav a::before { display: none; }
-    .site-header.nav-sidebar .site-nav a:hover { background: transparent; color: var(--accent); transform: none; }
+@media (min-width: 700px) and (max-width: 1100px) {
+    .mob-dock-item { flex: 1 0 60px; min-width: 0; padding: 6px 6px; }
 }
 
 /* This adapts the main compositions to tablets and narrow laptops. */
@@ -673,16 +940,17 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     .site-footer { display: flex; align-items: center; flex-direction: column; gap: 20px; text-align: center; }
     .countdown-wrap, .footer-signature, .site-footer > a { justify-self: auto; }
     .countdown-tooltip { left: 50%; transform: translate(-50%, 7px); }
-    .countdown-wrap:hover .countdown-tooltip { transform: translate(-50%, 0); }
+    .countdown-wrap:hover .countdown-tooltip,
+    .countdown-wrap.is-tooltip-open .countdown-tooltip { transform: translate(-50%, 0); }
 }
 
-/* This gives the layout a focused mobile reading flow. */
+/* This gives the layout a focused mobile reading flow while keeping the hero section untouched. */
 @media (max-width: 640px) {
     body { background-attachment: scroll; }
-    .site-header { align-items: flex-start; flex-direction: column; gap: 10px; padding: 15px 20px; }
-    .site-nav { width: 100%; flex-wrap: wrap; justify-content: flex-start; gap: 6px 15px; }
+    .site-header,
+    .site-header.nav-sidebar { padding: 15px 20px; }
     main, .site-footer { width: calc(100% - 40px); max-width: var(--content-width); }
-    section { padding: 74px 0; }
+    section { padding: 54px 0; }
     h1 { font-size: clamp(52px, 15vw, 74px); }
     h2 { font-size: clamp(39px, 12vw, 55px); }
     .hero-section { gap: 38px; padding-top: 65px; padding-bottom: 110px; }
@@ -692,20 +960,25 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     .story-content, .story-points { gap: 20px; }
     .achievement-card { align-items: flex-start; flex-direction: column; }
     .project-heading { align-items: flex-start; flex-direction: column; }
-    .project-content { padding: 27px; }
+    /* Temporary E1 alignment trial: flush with sibling cards on narrow screens. */
+    .project-content { padding: 0; }
     .project-details { grid-template-columns: 1fr; gap: 12px; }
     .project-details p + p { padding-left: 0; border-top: 1px solid var(--line); border-left: 0; padding-top: 12px; }
     .experience-item { grid-template-columns: 1fr; gap: 10px; }
-    .stall-flip, .stall-flip-inner, .flip-face { min-height: 760px; }
-    .flip-face { grid-template-columns: 1fr; grid-template-rows: auto 320px auto auto 1fr auto auto; row-gap: 14px; }
+    /* D2 tall curved frame tuned so full head and cotton candy stall show without screenshot UI edges. */
+    .stall-flip, .stall-flip-inner, .flip-face { min-height: 820px; }
+    .flip-face { grid-template-columns: 1fr; grid-template-rows: auto clamp(385px, 113vw, 465px) auto auto 1fr auto auto; row-gap: 14px; }
     .stall-flip .experiment-number { grid-column: 1; grid-row: 1; margin-bottom: 0; }
-    .stall-flip .experiment-photo { grid-column: 1; grid-row: 2; height: 320px; }
+    .stall-flip .experiment-photo { grid-column: 1; grid-row: 2; height: clamp(385px, 113vw, 465px); }
+    .stall-flip .class9-photo { object-position: center 40%; }
+    .stall-flip .class11-photo { object-position: center 24%; }
     .stall-flip h3 { grid-column: 1; grid-row: 3; }
     .stall-flip h3 + p { grid-column: 1; grid-row: 4; }
     .experiment-shift { grid-column: 1; grid-row: 5; align-self: start; }
     .stall-flip .experiment-lesson { grid-column: 1; grid-row: 6; }
     .stall-flip .experiment-action { grid-column: 1; grid-row: 7; }
-    .brand-experiment { min-height: 430px; }
+    .brand-experiment { min-height: 410px; }
+    .brand-experiment .brand-logo { width: min(230px, 100%); height: auto; aspect-ratio: 1; }
     .foundation-experiment { grid-column: auto; grid-template-columns: 1fr; min-height: 480px; padding: 30px 24px; }
     .foundation-experiment::before { background: linear-gradient(0deg, rgba(10, 10, 10, 0.96) 0%, rgba(10, 10, 10, 0.6) 60%, rgba(10, 10, 10, 0.28) 100%); }
     .foundation-experiment .experiment-number, .foundation-experiment h3, .foundation-experiment > p:not(.experiment-number):not(.experiment-lesson), .foundation-experiment .experiment-lesson { grid-column: 1; }
@@ -720,10 +993,69 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     .contact-photo-link, .contact-title, .contact-content { grid-column: auto; grid-row: auto; }
     .contact-photo-link { min-height: 285px; }
     .contact-content { min-height: 150px; padding: 0; }
-    .site-footer { display: flex; align-items: center; flex-direction: column; gap: 20px; padding: 30px 0 38px; text-align: center; }
+    .site-footer { display: flex; align-items: center; flex-direction: column; gap: 20px; padding: 30px 0 calc(118px + env(safe-area-inset-bottom)); text-align: center; }
     .countdown-wrap, .footer-signature, .site-footer > a { justify-self: auto; }
     .countdown-tooltip { left: 50%; transform: translate(-50%, 7px); }
-    .countdown-wrap:hover .countdown-tooltip { transform: translate(-50%, 0); }
+    .countdown-wrap:hover .countdown-tooltip,
+    .countdown-wrap.is-tooltip-open .countdown-tooltip { transform: translate(-50%, 0); }
+}
+
+/* Replaces stuck touch hover states with crisp tactile micro-press feedback. */
+@media (hover: none), (pointer: coarse) {
+    .achievement-card:hover,
+    .strength-item:hover,
+    .experiment-list > .experiment-item:hover,
+    .path-item:hover,
+    .revision-preview:hover,
+    .contact-photo-link:hover,
+    .hero-photo-link:hover .hero-photo-frame,
+    .manifesto-photo-frame:hover {
+        transform: none;
+    }
+    .hero-photo-link:hover img,
+    .manifesto-photo-frame:hover .manifesto-photo,
+    .stall-flip:hover .experiment-photo {
+        transform: none;
+    }
+    .certificate-button:hover,
+    .experience-certificate:hover,
+    .project-link:hover,
+    .contact-links a:hover {
+        color: var(--accent);
+        background: rgba(232, 106, 51, 0.07);
+        border-color: rgba(232, 106, 51, 0.48);
+        transform: none;
+    }
+    .achievement-title-link:hover,
+    .project-title-link:hover,
+    .experience-title-link:hover,
+    .site-footer > a:hover,
+    .hero-link:hover {
+        color: inherit;
+        transform: none;
+    }
+    .hero-link:hover { color: var(--accent); }
+    .countdown-wrap:not(.is-tooltip-open):hover .countdown-tooltip {
+        opacity: 0;
+        pointer-events: none;
+    }
+    .certificate-button:active,
+    .experience-certificate:active,
+    .project-link:active,
+    .contact-links a:active,
+    .hero-link:active,
+    .footer-signature:active,
+    .site-footer > a:active,
+    .site-name:active {
+        transform: translateY(1px) scale(0.97) !important;
+    }
+    .stall-flip:active,
+    .achievement-card:active,
+    .revision-preview:active,
+    .foundation-image-link:active,
+    .contact-photo-link:active {
+        transform: scale(0.985) !important;
+    }
 }
 
 /* This respects visitors who prefer less motion. */

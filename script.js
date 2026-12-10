@@ -59,12 +59,63 @@ const sectionObserver = new IntersectionObserver((entries) => {
 // This starts observing every section that appears in the navigation.
 observedSections.forEach((section) => sectionObserver.observe(section));
 
-// This changes the top navigation into a compact sidebar after the opening screen.
-const siteHeader = document.querySelector(".site-header");
-
 // This checks the scroll position whenever the visitor moves through the page.
+const siteHeader = document.querySelector(".site-header");
+let lastCompactScrollY = Math.max(0, window.scrollY);
+let compactScrollDir = 0;
+let compactDirOriginY = Math.max(0, window.scrollY);
+let headerRevealLockUntil = 0;
+
 function updateNavigationPosition() {
-    siteHeader.classList.toggle("nav-sidebar", window.scrollY > 260);
+    const isDesktop = window.innerWidth >= 1101;
+    siteHeader.classList.toggle("nav-sidebar", isDesktop && window.scrollY > 260);
+
+    if (isDesktop) {
+        siteHeader.classList.remove("is-header-hidden");
+        lastCompactScrollY = Math.max(0, window.scrollY);
+        compactDirOriginY = lastCompactScrollY;
+        compactScrollDir = 0;
+        return;
+    }
+
+    const currentY = Math.max(0, window.scrollY);
+    const step = currentY - lastCompactScrollY;
+
+    if (currentY <= 40) {
+        headerRevealLockUntil = 0;
+        siteHeader.classList.remove("is-header-hidden");
+        lastCompactScrollY = currentY;
+        compactDirOriginY = currentY;
+        compactScrollDir = 0;
+        return;
+    }
+
+    if (step > 0) {
+        if (compactScrollDir !== 1) {
+            compactScrollDir = 1;
+            compactDirOriginY = lastCompactScrollY;
+        }
+        const totalDown = currentY - compactDirOriginY;
+        if (performance.now() < headerRevealLockUntil && totalDown <= 24) {
+            lastCompactScrollY = currentY;
+            return;
+        }
+        if (totalDown >= 6 && currentY > 54) {
+            headerRevealLockUntil = 0;
+            siteHeader.classList.add("is-header-hidden");
+        }
+    } else if (step < 0) {
+        if (compactScrollDir !== -1) {
+            compactScrollDir = -1;
+            compactDirOriginY = lastCompactScrollY;
+        }
+        const totalUp = compactDirOriginY - currentY;
+        if (totalUp >= 3) {
+            siteHeader.classList.remove("is-header-hidden");
+        }
+    }
+
+    lastCompactScrollY = currentY;
 }
 
 // This sets the correct navigation position on the first page load.
@@ -73,13 +124,16 @@ updateNavigationPosition();
 // This keeps the navigation position in sync with scrolling.
 window.addEventListener("scroll", updateNavigationPosition, { passive: true });
 
+// This keeps mobile reveals snappy while leaving desktop reveal thresholds untouched.
+const isCompactViewport = window.innerWidth <= 1100;
+
 // This collects sections and the footer for the blur-to-clear entry effect.
 const revealTargets = document.querySelectorAll("main section:not(.hero-section)");
 
 // This adds the hidden state before a target enters the visitor's view.
 revealTargets.forEach((target) => target.classList.add("reveal-on-scroll"));
 
-// This reveals each target once it reaches the central area of the viewport.
+// This reveals each target once it reaches the reading area of the viewport.
 const revealObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
         if (entry.isIntersecting) {
@@ -87,7 +141,10 @@ const revealObserver = new IntersectionObserver((entries) => {
             revealObserver.unobserve(entry.target);
         }
     });
-}, {
+}, isCompactViewport ? {
+    rootMargin: "0px 0px -2% 0px",
+    threshold: 0.01
+} : {
     rootMargin: "0px 0px -12% 0px",
     threshold: 0.12
 });
@@ -111,7 +168,10 @@ const detailRevealObserver = new IntersectionObserver((entries) => {
             detailRevealObserver.unobserve(entry.target);
         }
     });
-}, {
+}, isCompactViewport ? {
+    rootMargin: "0px 0px -2% 0px",
+    threshold: 0.01
+} : {
     rootMargin: "0px 0px -8% 0px",
     threshold: 0.1
 });
@@ -119,11 +179,29 @@ const detailRevealObserver = new IntersectionObserver((entries) => {
 // This starts the smaller blur-to-clear reveals.
 detailRevealTargets.forEach((target) => detailRevealObserver.observe(target));
 
+function revealVisibleOnCompact() {
+    if (window.innerWidth > 1100) return;
+    const vh = window.innerHeight;
+    document.querySelectorAll(".reveal-on-scroll:not(.is-revealed), .reveal-unit:not(.is-revealed)").forEach((el) => {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < vh * 0.98 && rect.bottom > 0) {
+            el.classList.add("is-revealed");
+        }
+    });
+}
+
+function revealSectionAndChildren(sectionEl) {
+    if (!sectionEl) return;
+    sectionEl.classList.add("is-revealed");
+    sectionEl.querySelectorAll(".reveal-unit").forEach((unit) => unit.classList.add("is-revealed"));
+}
+
 // This finds the reversible Class 9 to Class 11 cotton-candy story.
 const stallFlip = document.querySelector(".stall-flip");
 
 // This stores whether the card is currently being manually explored by click.
 let stallManualMode = false;
+let lastMouseAutoFlipAt = 0;
 
 // This keeps the state and accessibility label in sync on both sides of the card.
 function setStallFace(showRelaunch) {
@@ -131,19 +209,33 @@ function setStallFace(showRelaunch) {
     stallFlip.setAttribute("aria-pressed", String(showRelaunch));
 }
 
-// This previews the Class 11 relaunch as soon as the pointer enters the card.
-stallFlip.addEventListener("mouseenter", () => {
-    if (!stallManualMode) setStallFace(true);
+// This previews the Class 11 relaunch only on desktop mouse hover (never on <= 1100px or touch).
+stallFlip.addEventListener("pointerenter", (event) => {
+    if (window.innerWidth <= 1100 || event.pointerType !== "mouse" || window.matchMedia("(hover: none), (pointer: coarse)").matches) {
+        return;
+    }
+    if (!stallManualMode) {
+        lastMouseAutoFlipAt = performance.now();
+        setStallFace(true);
+    }
 });
 
-// This always restores the Class 9 first version when the pointer leaves.
-stallFlip.addEventListener("mouseleave", () => {
+// This restores the Class 9 first version when a desktop mouse pointer leaves.
+stallFlip.addEventListener("pointerleave", (event) => {
+    if (window.innerWidth <= 1100 || event.pointerType !== "mouse" || window.matchMedia("(hover: none), (pointer: coarse)").matches) {
+        return;
+    }
     stallManualMode = false;
     setStallFace(false);
 });
 
 // This switches from automatic hover to manual toggling for the current visit.
 function toggleStallManually() {
+    if (window.innerWidth > 1100 && performance.now() - lastMouseAutoFlipAt < 650) {
+        stallManualMode = true;
+        setStallFace(true);
+        return;
+    }
     stallManualMode = true;
     setStallFace(!stallFlip.classList.contains("is-flipped"));
 }
@@ -186,17 +278,23 @@ function typeManifestoLine(lineIndex) {
     }, 19);
 }
 
+// This starts the manifesto typing cleanly if not already triggered.
+function startManifestoTyping() {
+    if (manifestoHasStarted || !manifestoLines.length) return;
+    manifestoHasStarted = true;
+    manifestoLines.forEach((line) => {
+        line.dataset.fullText = line.textContent.trim();
+        line.textContent = "";
+    });
+    typeManifestoLine(0);
+    if (manifesto) manifestoObserver.unobserve(manifesto);
+}
+
 // This waits until the note's actual text has reached the visitor's reading area.
 const manifestoObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
         if (entry.isIntersecting && !manifestoHasStarted) {
-            manifestoHasStarted = true;
-            manifestoLines.forEach((line) => {
-                line.dataset.fullText = line.textContent.trim();
-                line.textContent = "";
-            });
-            typeManifestoLine(0);
-            manifestoObserver.unobserve(entry.target);
+            startManifestoTyping();
         }
     });
 }, {
@@ -209,6 +307,454 @@ const manifesto = document.querySelector(".manifesto");
 if (manifesto) {
     manifestoObserver.observe(manifesto);
 }
+
+// This keeps the Class 9 & Class 11 flip card sized cleanly to both faces on <= 1100px screens.
+function syncStallFlipHeight() {
+    if (!stallFlip) return;
+    const inner = stallFlip.querySelector(".stall-flip-inner");
+    const faces = Array.from(stallFlip.querySelectorAll(".flip-face"));
+    if (!inner || !faces.length) return;
+
+    if (window.innerWidth > 1100) {
+        stallFlip.style.minHeight = "";
+        inner.style.minHeight = "";
+        faces.forEach((face) => { face.style.minHeight = ""; });
+        return;
+    }
+
+    stallFlip.style.minHeight = "";
+    inner.style.minHeight = "";
+    faces.forEach((face) => {
+        face.style.minHeight = "0";
+        face.style.height = "auto";
+        face.style.bottom = "auto";
+    });
+
+    const maxFaceHeight = Math.ceil(Math.max(...faces.map((face) => face.scrollHeight)));
+    faces.forEach((face) => {
+        face.style.height = "";
+        face.style.bottom = "";
+        face.style.minHeight = `${maxFaceHeight}px`;
+    });
+    stallFlip.style.minHeight = `${maxFaceHeight}px`;
+    inner.style.minHeight = `${maxFaceHeight}px`;
+}
+
+syncStallFlipHeight();
+window.addEventListener("load", syncStallFlipHeight);
+window.addEventListener("resize", () => {
+    syncStallFlipHeight();
+    revealVisibleOnCompact();
+}, { passive: true });
+if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(syncStallFlipHeight);
+}
+
+// This wires reliable tap-to-open and tap-to-close behavior for the IPMAT countdown tooltip on touch devices.
+const countdownWrap = document.querySelector(".countdown-wrap");
+if (countdownWrap) {
+    countdownWrap.addEventListener("click", (event) => {
+        const isTouchMode = window.matchMedia("(hover: none), (pointer: coarse)").matches || window.innerWidth <= 1100;
+        if (!isTouchMode) return;
+        event.stopPropagation();
+        countdownWrap.classList.toggle("is-tooltip-open");
+    });
+
+    document.addEventListener("click", (event) => {
+        if (!countdownWrap.contains(event.target)) {
+            countdownWrap.classList.remove("is-tooltip-open");
+        }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") {
+            countdownWrap.classList.remove("is-tooltip-open");
+        }
+    });
+}
+
+// This saves exact scroll position before opening a certificate and restores it on return.
+const CERT_RETURN_KEY = "shubham_cert_return_v1";
+
+document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) => {
+    link.addEventListener("click", () => {
+        const currentY = Math.round(window.scrollY);
+        const ownerSection = link.closest("section[id]");
+        const sectionId = ownerSection ? ownerSection.id : "";
+        try {
+            const url = new URL(link.getAttribute("href"), window.location.href);
+            if (sectionId && !url.searchParams.has("from")) {
+                url.searchParams.set("from", sectionId);
+            }
+            url.searchParams.set("y", String(currentY));
+            link.href = `${url.pathname.split("/").pop()}${url.search}`;
+            localStorage.setItem(CERT_RETURN_KEY, JSON.stringify({
+                section: sectionId,
+                y: currentY,
+                ts: Date.now()
+            }));
+        } catch {
+            /* ignore storage or URL parsing issues */
+        }
+    });
+});
+
+(function restoreCertificateReturnScroll() {
+    const params = new URLSearchParams(window.location.search);
+    const rawY = params.get("returnY");
+    let targetY = rawY !== null ? Number(rawY) : NaN;
+
+    if (!Number.isFinite(targetY) && window.location.hash === "#return-cert") {
+        try {
+            const saved = JSON.parse(localStorage.getItem(CERT_RETURN_KEY) || "null");
+            if (saved && Number.isFinite(Number(saved.y))) {
+                targetY = Number(saved.y);
+            }
+        } catch {
+            /* ignore */
+        }
+    }
+
+    const revealThroughScroll = (scrollTargetY) => {
+        const cutoff = scrollTargetY + window.innerHeight;
+        document.querySelectorAll(".reveal-on-scroll, .reveal-unit").forEach((el) => {
+            const top = el.getBoundingClientRect().top + window.scrollY;
+            if (top <= cutoff) {
+                el.classList.add("is-revealed");
+            }
+        });
+        if (manifesto && manifesto.getBoundingClientRect().top + window.scrollY <= cutoff) {
+            startManifestoTyping();
+        }
+    };
+
+    if (Number.isFinite(targetY) && targetY >= 0) {
+        const prevBehavior = document.documentElement.style.scrollBehavior;
+        document.documentElement.style.scrollBehavior = "auto";
+        syncStallFlipHeight();
+        window.scrollTo(0, targetY);
+        revealThroughScroll(targetY);
+        updateNavigationPosition();
+
+        window.requestAnimationFrame(() => {
+            window.scrollTo(0, targetY);
+            revealThroughScroll(targetY);
+            updateNavigationPosition();
+            document.documentElement.style.scrollBehavior = prevBehavior;
+        });
+
+        params.delete("returnY");
+        const cleanSearch = params.toString();
+        const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
+        window.history.replaceState(null, "", cleanUrl);
+    } else if (window.location.hash) {
+        const hashTarget = document.querySelector(window.location.hash);
+        if (hashTarget) {
+            revealSectionAndChildren(hashTarget.closest("section") || hashTarget);
+        }
+    }
+}());
+
+// This builds the 10-item sliding Apple Liquid Glass bottom dock for screens <= 1100px.
+(function initMobileLiquidDock() {
+    const DOCK_ITEMS = [
+        {
+            id: "top",
+            label: "top",
+            href: "#top",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>'
+        },
+        {
+            id: "story",
+            label: "story",
+            href: "#story",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>'
+        },
+        {
+            id: "strengths",
+            label: "skills",
+            href: "#strengths",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/></svg>'
+        },
+        {
+            id: "work",
+            label: "work",
+            href: "#work",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>'
+        },
+        {
+            id: "experience",
+            label: "exp",
+            href: "#experience",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>'
+        },
+        {
+            id: "experiments",
+            label: "trials",
+            href: "#experiments",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6"/><path d="M10 3v5.4l-4.7 8.1A2 2 0 0 0 7 19.5h10a2 2 0 0 0 1.7-3L14 8.4V3"/></svg>'
+        },
+        {
+            id: "path",
+            label: "path",
+            href: "#path",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 15.5V12a2 2 0 0 1 2-2h8a2 2 0 0 0 2-2V8.5"/></svg>'
+        },
+        {
+            id: "philosophy",
+            label: "mind",
+            href: "#philosophy",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18.18 8a4 4 0 1 1 0 8c-2.82 0-4.95-2.67-6.18-4-1.23 1.33-3.36 4-6.18 4a4 4 0 1 1 0-8c2.82 0 4.95 2.67 6.18 4 1.23-1.33 3.36-4 6.18-4z"/></svg>'
+        },
+        {
+            id: "contact",
+            label: "contact",
+            href: "#contact",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>'
+        },
+        {
+            id: "manifesto",
+            label: "note",
+            href: "#manifesto",
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>'
+        }
+    ];
+
+    const dock = document.createElement("nav");
+    dock.id = "mobile-bottom-dock";
+    dock.className = "mobile-bottom-dock";
+    dock.setAttribute("aria-label", "Quick section navigation");
+
+    const track = document.createElement("div");
+    track.className = "mob-dock-track";
+
+    const lens = document.createElement("div");
+    lens.className = "mob-dock-lens";
+    lens.setAttribute("aria-hidden", "true");
+    track.appendChild(lens);
+
+    DOCK_ITEMS.forEach((item) => {
+        const a = document.createElement("a");
+        a.className = "mob-dock-item";
+        a.href = item.href;
+        a.dataset.dockTarget = item.id;
+        a.innerHTML = `${item.icon}<span>${item.label}</span>`;
+        track.appendChild(a);
+    });
+
+    dock.appendChild(track);
+    document.body.appendChild(dock);
+
+    const tabs = Array.from(track.querySelectorAll(".mob-dock-item"));
+    const sectionTargets = DOCK_ITEMS
+        .filter((item) => item.id !== "top")
+        .map((item) => ({ id: item.id, el: document.getElementById(item.id) }))
+        .filter((item) => item.el);
+
+    let activeId = "top";
+    let manualNavLockUntil = 0;
+    let isSwipingTrack = false;
+    let swipeReleaseTimer = 0;
+    let glideTimer = 0;
+    let pointerTrack = null;
+    let scrollSpyRaf = 0;
+
+    function updateDockScrollMask() {
+        dock.classList.toggle("is-scrollable", track.scrollWidth > track.clientWidth + 4);
+    }
+
+    function positionLensToTab(tabEl, opts = {}) {
+        if (!tabEl || window.innerWidth > 1100) return;
+        const w = tabEl.offsetWidth;
+        if (!w) return;
+        const x = tabEl.offsetLeft;
+
+        if (opts.instant) lens.classList.add("is-instant");
+        else lens.classList.remove("is-instant");
+
+        if (opts.pulseGlide) {
+            dock.classList.add("is-gliding");
+            window.clearTimeout(glideTimer);
+            glideTimer = window.setTimeout(() => dock.classList.remove("is-gliding"), 240);
+        }
+
+        lens.style.width = `${Math.max(46, w).toFixed(1)}px`;
+        lens.style.setProperty("--lens-x", `${x.toFixed(1)}px`);
+        if (!lens.classList.contains("is-ready")) {
+            lens.classList.add("is-ready");
+        }
+        if (opts.instant) {
+            void lens.offsetWidth;
+            lens.classList.remove("is-instant");
+        }
+    }
+
+    function centerTabInTrack(tabEl, instant = false) {
+        if (!tabEl || isSwipingTrack || window.innerWidth > 1100) return;
+        const maxScroll = track.scrollWidth - track.clientWidth;
+        if (maxScroll <= 2) return;
+        const desired = tabEl.offsetLeft - (track.clientWidth - tabEl.offsetWidth) / 2;
+        const clamped = Math.max(0, Math.min(maxScroll, desired));
+        try {
+            track.scrollTo({ left: clamped, behavior: instant ? "auto" : "smooth" });
+        } catch {
+            track.scrollLeft = clamped;
+        }
+    }
+
+    function setActiveDockTab(nextId, opts = {}) {
+        const nextTab = tabs.find((t) => t.dataset.dockTarget === nextId) || tabs[0];
+        if (!nextTab) return;
+        const prevIdx = tabs.findIndex((t) => t.dataset.dockTarget === activeId);
+        const nextIdx = tabs.indexOf(nextTab);
+        const changed = activeId !== nextId;
+        activeId = nextId;
+
+        tabs.forEach((t) => t.classList.toggle("is-active", t === nextTab));
+        positionLensToTab(nextTab, {
+            instant: Boolean(opts.instant),
+            pulseGlide: !opts.instant && changed && Math.abs(nextIdx - prevIdx) >= 1
+        });
+        if (opts.center !== false && (changed || opts.forceCenter)) {
+            centerTabInTrack(nextTab, Boolean(opts.instant));
+        }
+    }
+
+    function computeCurrentSectionId() {
+        const scrollY = window.scrollY;
+        if (scrollY < 130) return "top";
+        if (scrollY + window.innerHeight >= document.documentElement.scrollHeight - 64) {
+            return "manifesto";
+        }
+        const focusLine = scrollY + window.innerHeight * 0.34;
+        let current = "top";
+        for (const item of sectionTargets) {
+            if (item.el.offsetTop <= focusLine) {
+                current = item.id;
+            }
+        }
+        return current;
+    }
+
+    function syncDockWithScroll(instant = false) {
+        if (window.innerWidth > 1100) return;
+        updateDockScrollMask();
+        if (performance.now() < manualNavLockUntil && !instant) return;
+        const targetId = computeCurrentSectionId();
+        setActiveDockTab(targetId, { instant, center: true });
+    }
+
+    track.addEventListener("pointerdown", (event) => {
+        const tab = event.target.closest(".mob-dock-item");
+        dock.classList.add("is-lifted");
+        if (tab) tab.classList.add("is-pressing");
+        pointerTrack = {
+            id: event.pointerId,
+            startX: event.clientX,
+            startY: event.clientY,
+            moved: false,
+            tab
+        };
+    }, { passive: true });
+
+    window.addEventListener("pointermove", (event) => {
+        if (!pointerTrack || event.pointerId !== pointerTrack.id) return;
+        if (!pointerTrack.moved && Math.hypot(event.clientX - pointerTrack.startX, event.clientY - pointerTrack.startY) > 8) {
+            pointerTrack.moved = true;
+            isSwipingTrack = true;
+            tabs.forEach((t) => t.classList.remove("is-pressing"));
+        }
+    }, { passive: true });
+
+    const releaseDockPointer = (event) => {
+        if (!pointerTrack || event.pointerId !== pointerTrack.id) return;
+        const wasMoved = pointerTrack.moved;
+        pointerTrack = null;
+        dock.classList.remove("is-lifted");
+        tabs.forEach((t) => t.classList.remove("is-pressing"));
+        if (wasMoved) {
+            window.clearTimeout(swipeReleaseTimer);
+            swipeReleaseTimer = window.setTimeout(() => {
+                isSwipingTrack = false;
+            }, 420);
+        }
+    };
+    window.addEventListener("pointerup", releaseDockPointer, { passive: true });
+    window.addEventListener("pointercancel", releaseDockPointer, { passive: true });
+
+    track.addEventListener("touchstart", () => {
+        isSwipingTrack = true;
+        window.clearTimeout(swipeReleaseTimer);
+    }, { passive: true });
+
+    track.addEventListener("touchend", () => {
+        window.clearTimeout(swipeReleaseTimer);
+        swipeReleaseTimer = window.setTimeout(() => {
+            isSwipingTrack = false;
+        }, 420);
+    }, { passive: true });
+
+    track.addEventListener("click", (event) => {
+        const tab = event.target.closest(".mob-dock-item");
+        if (!tab) return;
+        event.preventDefault();
+
+        const targetId = tab.dataset.dockTarget;
+        manualNavLockUntil = performance.now() + 850;
+        isSwipingTrack = false;
+        setActiveDockTab(targetId, { instant: false, forceCenter: true });
+
+        if (targetId === "top") {
+            headerRevealLockUntil = performance.now() + 700;
+            siteHeader.classList.remove("is-header-hidden");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            window.history.replaceState(null, "", "#top");
+            return;
+        }
+
+        const sectionEl = document.getElementById(targetId);
+        if (!sectionEl) return;
+        revealSectionAndChildren(sectionEl);
+        if (targetId === "manifesto") {
+            startManifestoTyping();
+        }
+        const topOffset = Math.max(0, sectionEl.getBoundingClientRect().top + window.scrollY - 22);
+        window.scrollTo({ top: topOffset, behavior: "smooth" });
+        window.history.replaceState(null, "", `#${targetId}`);
+    });
+
+    const siteNameLink = document.querySelector(".site-name");
+    if (siteNameLink) {
+        siteNameLink.addEventListener("click", () => {
+            headerRevealLockUntil = performance.now() + 700;
+            siteHeader.classList.remove("is-header-hidden");
+            if (window.innerWidth <= 1100) {
+                manualNavLockUntil = performance.now() + 850;
+                setActiveDockTab("top", { instant: false, forceCenter: true });
+            }
+        });
+    }
+
+    window.addEventListener("scroll", () => {
+        if (scrollSpyRaf || window.innerWidth > 1100) return;
+        scrollSpyRaf = window.requestAnimationFrame(() => {
+            scrollSpyRaf = 0;
+            syncDockWithScroll(false);
+        });
+    }, { passive: true });
+
+    window.addEventListener("resize", () => {
+        if (window.innerWidth <= 1100) {
+            syncDockWithScroll(true);
+        }
+    }, { passive: true });
+
+    window.requestAnimationFrame(() => syncDockWithScroll(true));
+    window.addEventListener("load", () => syncDockWithScroll(true));
+    if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(() => syncDockWithScroll(true));
+    }
+}());
 
 // This makes the footer control reliably return to the top even when hash navigation is interrupted.
 const backToTop = document.querySelector("#back-to-top");
