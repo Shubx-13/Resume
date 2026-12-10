@@ -755,23 +755,56 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         }
     }
 
-    function runAutoPan() {
+    function runAutoPan(now) {
         autoPanRaf = 0;
         if (!dragState || !dragState.scrubbing) return;
+        const dt = Math.min(0.05, Math.max(0.004, (now - dragState.lastPanTime) / 1000));
+        dragState.lastPanTime = now;
+
         const trackRect = track.getBoundingClientRect();
         const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
+        let edgeTargetVel = 0;
+
         if (maxScroll > 2) {
-            const relX = dragState.lastX - trackRect.left;
-            const edgeZone = 44;
-            let panDelta = 0;
-            if (relX < edgeZone && track.scrollLeft > 0) {
-                panDelta = -Math.max(1.5, ((edgeZone - relX) / edgeZone) * 7.5);
-            } else if (relX > trackRect.width - edgeZone && track.scrollLeft < maxScroll) {
-                panDelta = Math.max(1.5, ((relX - (trackRect.width - edgeZone)) / edgeZone) * 7.5);
+            const relX = Math.max(0, Math.min(trackRect.width, dragState.lastX - trackRect.left));
+            const edgeZone = Math.min(110, trackRect.width * 0.32);
+            const extremeZone = 34;
+            const netDisp = dragState.lastX - dragState.scrubStartX;
+
+            if (relX < edgeZone && track.scrollLeft > 0 && (netDisp < -72 || relX < extremeZone)) {
+                const p = 1 - Math.min(1, relX / edgeZone);
+                const speedBoost = Math.min(680, Math.abs(Math.min(0, dragState.emaVx)) * 340);
+                const vMax = 960 + speedBoost;
+                edgeTargetVel = -vMax * (p * p);
+            } else if (relX > trackRect.width - edgeZone && track.scrollLeft < maxScroll && (netDisp > 72 || relX > trackRect.width - extremeZone)) {
+                const distFromRight = trackRect.width - relX;
+                const p = 1 - Math.min(1, distFromRight / edgeZone);
+                const speedBoost = Math.min(680, Math.max(0, dragState.emaVx) * 340);
+                const vMax = 960 + speedBoost;
+                edgeTargetVel = vMax * (p * p);
             }
-            if (panDelta !== 0) {
-                track.scrollLeft = Math.max(0, Math.min(maxScroll, track.scrollLeft + panDelta));
-                updateScrubLens(dragState.lastX, 0.04);
+
+            // Decay spontaneous velocity boost smoothly when finger slows/stops (UIScrollView style)
+            if (Math.abs(dragState.flingBoost) > 1) {
+                dragState.flingBoost *= Math.pow(0.045, dt);
+            } else {
+                dragState.flingBoost = 0;
+            }
+
+            const totalTarget = edgeTargetVel + dragState.flingBoost;
+            const beta = 15;
+            dragState.panVel += (totalTarget - dragState.panVel) * (1 - Math.exp(-beta * dt));
+            if (Math.abs(totalTarget) < 1 && Math.abs(dragState.panVel) < 4) {
+                dragState.panVel = 0;
+            }
+
+            if (dragState.panVel !== 0) {
+                const prevScroll = track.scrollLeft;
+                track.scrollLeft = Math.max(0, Math.min(maxScroll, prevScroll + dragState.panVel * dt));
+                if (track.scrollLeft !== prevScroll) {
+                    const stretch = Math.min(0.12, Math.abs(dragState.panVel) / 7000);
+                    updateScrubLens(dragState.lastX, stretch);
+                }
             }
         }
         autoPanRaf = window.requestAnimationFrame(runAutoPan);
@@ -779,7 +812,14 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
 
     function beginScrubMode(clientX) {
         if (!dragState || dragState.scrubbing) return;
+        const now = performance.now();
         dragState.scrubbing = true;
+        dragState.scrubStartX = clientX;
+        dragState.lastMoveTime = now;
+        dragState.lastPanTime = now;
+        dragState.emaVx = 0;
+        dragState.panVel = 0;
+        dragState.flingBoost = 0;
         isSwipingTrack = false;
         try {
             track.setPointerCapture(dragState.pointerId);
@@ -806,6 +846,7 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         dock.classList.add("is-lifted");
         startTab.classList.add("is-pressing");
 
+        const now = performance.now();
         const startedOnActive = startTab.classList.contains("is-active");
         const holdDelay = startedOnActive ? 65 : 135;
         const holdTimer = window.setTimeout(() => {
@@ -818,6 +859,12 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
             startX: event.clientX,
             startY: event.clientY,
             lastX: event.clientX,
+            scrubStartX: event.clientX,
+            lastMoveTime: now,
+            lastPanTime: now,
+            emaVx: 0,
+            panVel: 0,
+            flingBoost: 0,
             moved: false,
             swipedTrack: false,
             scrubbing: false,
@@ -852,13 +899,45 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
 
         if (!dragState.scrubbing) {
             dragState.lastX = event.clientX;
+            dragState.lastMoveTime = performance.now();
             return;
         }
 
         if (event.cancelable) event.preventDefault();
-        const vx = event.clientX - dragState.lastX;
+        const now = performance.now();
+        const dtMs = Math.max(4, now - dragState.lastMoveTime);
+        const stepX = event.clientX - dragState.lastX;
         dragState.lastX = event.clientX;
-        const stretch = Math.min(0.14, Math.abs(vx) * 0.008);
+        dragState.lastMoveTime = now;
+
+        const instVx = stepX / dtMs;
+        dragState.emaVx = dragState.emaVx * 0.52 + instVx * 0.48;
+
+        // Cancel opposing momentum immediately when the user reverses direction
+        if (stepX !== 0 && dragState.flingBoost !== 0 && Math.sign(stepX) !== Math.sign(dragState.flingBoost)) {
+            dragState.flingBoost = 0;
+            dragState.panVel *= 0.25;
+        }
+
+        // Proportional scroll coupling: steady across nearby ~2 tabs (<128px), smoothly joins beyond
+        const netDisp = event.clientX - dragState.scrubStartX;
+        const absDisp = Math.abs(netDisp);
+        const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
+        if (maxScroll > 2 && absDisp > 128 && stepX !== 0 && Math.sign(stepX) === Math.sign(netDisp)) {
+            const ramp = Math.min(1, (absDisp - 128) / 84);
+            const canScrollDir = (stepX < 0 && track.scrollLeft > 0) || (stepX > 0 && track.scrollLeft < maxScroll);
+            if (canScrollDir) {
+                track.scrollLeft = Math.max(0, Math.min(maxScroll, track.scrollLeft + stepX * (0.9 * ramp)));
+            }
+        }
+
+        // Spontaneous fast-swipe momentum boost (Apple-style velocity intent)
+        if (Math.abs(dragState.emaVx) > 0.42 && absDisp > 64 && Math.sign(dragState.emaVx) === Math.sign(netDisp)) {
+            const excess = Math.min(2.4, Math.abs(dragState.emaVx) - 0.42);
+            dragState.flingBoost = Math.sign(dragState.emaVx) * (420 + excess * 520);
+        }
+
+        const stretch = Math.min(0.14, Math.abs(stepX) * 0.008 + Math.abs(dragState.emaVx) * 0.03);
         updateScrubLens(event.clientX, stretch);
     }, { passive: false });
 
