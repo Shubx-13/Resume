@@ -830,19 +830,41 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     .mob-dock-lens.is-instant { transition: opacity 120ms ease; }
 
     .mobile-bottom-dock.is-lifted .mob-dock-lens {
-        --glass-lift: 1.07;
-        --lens-y: -1px;
+        --glass-lift: 1.12;
+        --lens-y: -2px;
+        background: linear-gradient(
+            165deg,
+            rgba(255, 255, 255, 0.42) 0%,
+            rgba(232, 106, 51, 0.44) 48%,
+            rgba(232, 106, 51, 0.28) 100%
+        );
         box-shadow:
-            inset 0 2px 1.5px rgba(255, 255, 255, 0.78),
-            inset 0 -1.5px 1.5px rgba(255, 255, 255, 0.22),
-            0 10px 24px rgba(0, 0, 0, 0.52),
-            0 0 26px rgba(232, 106, 51, 0.32);
+            inset 0 2px 1.5px rgba(255, 255, 255, 0.85),
+            inset 0 -1.5px 1.5px rgba(255, 255, 255, 0.24),
+            inset 3px 0 10px rgba(232, 106, 51, 0.26),
+            inset -3px 0 10px rgba(232, 106, 51, 0.18),
+            0 12px 30px rgba(0, 0, 0, 0.56),
+            0 0 30px rgba(232, 106, 51, 0.34);
+    }
+
+    .mobile-bottom-dock.is-scrubbing .mob-dock-track {
+        touch-action: none;
+        scroll-behavior: auto;
+    }
+
+    .mobile-bottom-dock.is-scrubbing .mob-dock-lens {
+        transition:
+            width 160ms ease,
+            opacity 140ms ease,
+            box-shadow 180ms ease,
+            background 180ms ease;
     }
 
     .mobile-bottom-dock.is-gliding .mob-dock-lens {
-        --glass-lift: 1.06;
-        --lens-sx: 1.07;
-        --lens-sy: 0.95;
+        --glass-lift: 1.08;
+        --lens-y: -1.5px;
+        --lens-sx: 1.09;
+        --lens-sy: 0.94;
     }
 
     .mob-dock-item {
@@ -869,6 +891,7 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
         text-transform: lowercase;
         white-space: nowrap;
         cursor: pointer;
+        -webkit-user-drag: none;
         -webkit-tap-highlight-color: transparent;
         touch-action: pan-x manipulation;
         transition:
@@ -886,14 +909,31 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     }
 
     .mob-dock-item.is-active {
+        touch-action: none;
+    }
+
+    .mob-dock-item.is-active,
+    .mob-dock-item.is-lens-over {
         color: #ffffff;
-        transform: scale(1.04) translateY(-0.5px);
+        transform: scale(1.06) translateY(-0.5px);
         text-shadow: 0 1px 8px rgba(0, 0, 0, 0.45);
     }
 
-    .mob-dock-item.is-active svg {
+    .mob-dock-item.is-active svg,
+    .mob-dock-item.is-lens-over svg {
         stroke-width: 2.25;
         transform: scale(1.06);
+    }
+
+    .mobile-bottom-dock.is-scrubbing .mob-dock-item.is-active:not(.is-lens-over) {
+        color: rgba(220, 216, 214, 0.72);
+        transform: none;
+        text-shadow: none;
+    }
+
+    .mobile-bottom-dock.is-scrubbing .mob-dock-item.is-active:not(.is-lens-over) svg {
+        stroke-width: 1.9;
+        transform: none;
     }
 
     .mob-dock-item.is-pressing {
@@ -913,7 +953,8 @@ blockquote { align-self: center; margin: 0; padding-left: 30px; border-left: 3px
     .hero-photo-link { width: min(500px, 100%); }
     .hero-quote { position: static; width: min(520px, 92%); margin: -78px 0 0 auto; }
     .project-content { grid-template-columns: 1fr; gap: 30px; }
-    .manifesto-photo-frame { width: min(100%, 520px); height: min(520px, 100vw); }
+    .manifesto-photo-link { width: min(100%, 480px); justify-self: center; margin-inline: auto; }
+    .manifesto-photo-frame { width: 100%; height: auto; aspect-ratio: 7 / 8; margin-inline: auto; }
     .contact-section { grid-template-columns: minmax(220px, 0.72fr) 1fr; width: 100%; margin-right: 0; column-gap: 28px; }
 }
 

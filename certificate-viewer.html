@@ -239,30 +239,35 @@
         image.src = certificate.image;
         image.alt = certificate.title;
 
-        function resolveReturnHref() {
-            let section = searchParams.get("from") || "";
-            let returnY = searchParams.has("y") ? Number(searchParams.get("y")) : NaN;
-            if (!section || !Number.isFinite(returnY)) {
-                try {
-                    const saved = JSON.parse(localStorage.getItem("shubham_cert_return_v1") || "null");
-                    if (saved) {
-                        if (!section && saved.section) section = saved.section;
-                        if (!Number.isFinite(returnY) && Number.isFinite(Number(saved.y))) returnY = Number(saved.y);
-                    }
-                } catch {
-                    /* ignore storage unavailability */
+        function markPendingReturn() {
+            const payload = {
+                section: certificate.defaultSection || "story",
+                y: Number.isFinite(Number(searchParams.get("y"))) ? Number(searchParams.get("y")) : undefined,
+                pendingReturn: true,
+                ts: Date.now()
+            };
+            try {
+                const existing = JSON.parse(localStorage.getItem("shubham_cert_return_v1") || "null");
+                if (existing) {
+                    if (!payload.section && existing.section) payload.section = existing.section;
+                    if (!Number.isFinite(payload.y) && Number.isFinite(Number(existing.y))) payload.y = Number(existing.y);
                 }
+                localStorage.setItem("shubham_cert_return_v1", JSON.stringify(payload));
+            } catch {
+                /* ignore storage unavailability */
             }
-            if (!section) section = certificate.defaultSection || "story";
-            const query = Number.isFinite(returnY) && returnY >= 0 ? `?returnY=${Math.round(returnY)}` : "";
-            return `index.html${query}#${section}`;
+            try {
+                window.name = `RESUME_CERT_RETURN:${JSON.stringify(payload)}`;
+            } catch {
+                /* ignore window.name fallback errors */
+            }
         }
 
-        const returnHref = resolveReturnHref();
         if (backButton) {
-            backButton.href = returnHref;
+            backButton.href = "index.html";
             backButton.addEventListener("click", (event) => {
                 event.preventDefault();
+                markPendingReturn();
                 try {
                     if (window.opener && !window.opener.closed) {
                         window.opener.focus();
@@ -271,11 +276,11 @@
                         window.close();
                     }
                 } catch {
-                    /* fall through to exact-position redirect */
+                    /* fall through to clean index.html redirect */
                 }
                 window.setTimeout(() => {
                     if (!window.closed) {
-                        window.location.replace(returnHref);
+                        window.location.replace("index.html");
                     }
                 }, 120);
             });

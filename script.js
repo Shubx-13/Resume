@@ -373,7 +373,7 @@ if (countdownWrap) {
     });
 }
 
-// This saves exact scroll position before opening a certificate and restores it on return.
+// This saves exact scroll position before opening a certificate and restores it silently (zero URL clutter).
 const CERT_RETURN_KEY = "shubham_cert_return_v1";
 
 document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) => {
@@ -381,35 +381,44 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         const currentY = Math.round(window.scrollY);
         const ownerSection = link.closest("section[id]");
         const sectionId = ownerSection ? ownerSection.id : "";
+        const payload = {
+            section: sectionId,
+            y: currentY,
+            pendingReturn: false,
+            ts: Date.now()
+        };
         try {
-            const url = new URL(link.getAttribute("href"), window.location.href);
-            if (sectionId && !url.searchParams.has("from")) {
-                url.searchParams.set("from", sectionId);
-            }
-            url.searchParams.set("y", String(currentY));
-            link.href = `${url.pathname.split("/").pop()}${url.search}`;
-            localStorage.setItem(CERT_RETURN_KEY, JSON.stringify({
-                section: sectionId,
-                y: currentY,
-                ts: Date.now()
-            }));
+            localStorage.setItem(CERT_RETURN_KEY, JSON.stringify(payload));
         } catch {
-            /* ignore storage or URL parsing issues */
+            /* ignore storage unavailability */
         }
     });
 });
 
 (function restoreCertificateReturnScroll() {
-    const params = new URLSearchParams(window.location.search);
-    const rawY = params.get("returnY");
-    let targetY = rawY !== null ? Number(rawY) : NaN;
+    let targetY = NaN;
+    let fallbackSection = "";
 
-    if (!Number.isFinite(targetY) && window.location.hash === "#return-cert") {
+    try {
+        const saved = JSON.parse(localStorage.getItem(CERT_RETURN_KEY) || "null");
+        if (saved && saved.pendingReturn && (Date.now() - Number(saved.ts || 0) < 30 * 60 * 1000)) {
+            if (Number.isFinite(Number(saved.y))) targetY = Number(saved.y);
+            if (saved.section) fallbackSection = saved.section;
+            saved.pendingReturn = false;
+            localStorage.setItem(CERT_RETURN_KEY, JSON.stringify(saved));
+        }
+    } catch {
+        /* ignore */
+    }
+
+    if (!Number.isFinite(targetY) && typeof window.name === "string" && window.name.startsWith("RESUME_CERT_RETURN:")) {
         try {
-            const saved = JSON.parse(localStorage.getItem(CERT_RETURN_KEY) || "null");
-            if (saved && Number.isFinite(Number(saved.y))) {
-                targetY = Number(saved.y);
+            const parsed = JSON.parse(window.name.slice("RESUME_CERT_RETURN:".length));
+            if (parsed && parsed.pendingReturn) {
+                if (Number.isFinite(Number(parsed.y))) targetY = Number(parsed.y);
+                if (parsed.section) fallbackSection = parsed.section;
             }
+            window.name = "";
         } catch {
             /* ignore */
         }
@@ -442,15 +451,11 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
             updateNavigationPosition();
             document.documentElement.style.scrollBehavior = prevBehavior;
         });
-
-        params.delete("returnY");
-        const cleanSearch = params.toString();
-        const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
-        window.history.replaceState(null, "", cleanUrl);
-    } else if (window.location.hash) {
-        const hashTarget = document.querySelector(window.location.hash);
-        if (hashTarget) {
-            revealSectionAndChildren(hashTarget.closest("section") || hashTarget);
+    } else if (fallbackSection) {
+        const targetEl = document.getElementById(fallbackSection);
+        if (targetEl) {
+            revealSectionAndChildren(targetEl);
+            targetEl.scrollIntoView({ behavior: "auto" });
         }
     }
 }());
@@ -460,9 +465,9 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     const DOCK_ITEMS = [
         {
             id: "top",
-            label: "top",
+            label: "me",
             href: "#top",
-            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg>'
+            icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="7.5" r="3.5"/><path d="M5 20c1.1-3.8 3.7-5.8 7-5.8s5.9 2 7 5.8"/></svg>'
         },
         {
             id: "story",
@@ -514,7 +519,7 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         },
         {
             id: "manifesto",
-            label: "note",
+            label: "a note",
             href: "#manifesto",
             icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4 12.5-12.5z"/></svg>'
         }
@@ -537,10 +542,13 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         const a = document.createElement("a");
         a.className = "mob-dock-item";
         a.href = item.href;
+        a.draggable = false;
         a.dataset.dockTarget = item.id;
         a.innerHTML = `${item.icon}<span>${item.label}</span>`;
         track.appendChild(a);
     });
+
+    track.addEventListener("dragstart", (event) => event.preventDefault());
 
     dock.appendChild(track);
     document.body.appendChild(dock);
@@ -555,31 +563,30 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     let manualNavLockUntil = 0;
     let isSwipingTrack = false;
     let swipeReleaseTimer = 0;
+    let suppressDockClickUntil = 0;
     let glideTimer = 0;
-    let pointerTrack = null;
+    let dragState = null;
+    let autoPanRaf = 0;
     let scrollSpyRaf = 0;
 
     function updateDockScrollMask() {
         dock.classList.toggle("is-scrollable", track.scrollWidth > track.clientWidth + 4);
     }
 
-    function positionLensToTab(tabEl, opts = {}) {
-        if (!tabEl || window.innerWidth > 1100) return;
-        const w = tabEl.offsetWidth;
-        if (!w) return;
-        const x = tabEl.offsetLeft;
-
+    function setLensRect(leftPx, widthPx, opts = {}) {
+        if (window.innerWidth > 1100) return;
         if (opts.instant) lens.classList.add("is-instant");
         else lens.classList.remove("is-instant");
 
-        if (opts.pulseGlide) {
-            dock.classList.add("is-gliding");
-            window.clearTimeout(glideTimer);
-            glideTimer = window.setTimeout(() => dock.classList.remove("is-gliding"), 240);
+        lens.style.width = `${Math.max(46, widthPx).toFixed(1)}px`;
+        lens.style.setProperty("--lens-x", `${leftPx.toFixed(1)}px`);
+        if (opts.sx != null && opts.sy != null) {
+            lens.style.setProperty("--lens-sx", String(opts.sx));
+            lens.style.setProperty("--lens-sy", String(opts.sy));
+        } else {
+            lens.style.removeProperty("--lens-sx");
+            lens.style.removeProperty("--lens-sy");
         }
-
-        lens.style.width = `${Math.max(46, w).toFixed(1)}px`;
-        lens.style.setProperty("--lens-x", `${x.toFixed(1)}px`);
         if (!lens.classList.contains("is-ready")) {
             lens.classList.add("is-ready");
         }
@@ -589,8 +596,21 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         }
     }
 
+    function positionLensToTab(tabEl, opts = {}) {
+        if (!tabEl || window.innerWidth > 1100) return;
+        const w = tabEl.offsetWidth;
+        if (!w) return;
+        const x = tabEl.offsetLeft;
+        if (opts.pulseGlide) {
+            dock.classList.add("is-gliding");
+            window.clearTimeout(glideTimer);
+            glideTimer = window.setTimeout(() => dock.classList.remove("is-gliding"), 240);
+        }
+        setLensRect(x, w, opts);
+    }
+
     function centerTabInTrack(tabEl, instant = false) {
-        if (!tabEl || isSwipingTrack || window.innerWidth > 1100) return;
+        if (!tabEl || isSwipingTrack || (dragState && dragState.scrubbing) || window.innerWidth > 1100) return;
         const maxScroll = track.scrollWidth - track.clientWidth;
         if (maxScroll <= 2) return;
         const desired = tabEl.offsetLeft - (track.clientWidth - tabEl.offsetWidth) / 2;
@@ -600,6 +620,20 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         } catch {
             track.scrollLeft = clamped;
         }
+    }
+
+    function findNearestTabByClientX(clientX) {
+        let bestTab = tabs[0];
+        let bestDist = Infinity;
+        for (const tab of tabs) {
+            const r = tab.getBoundingClientRect();
+            const dist = Math.abs(clientX - (r.left + r.width / 2));
+            if (dist < bestDist) {
+                bestDist = dist;
+                bestTab = tab;
+            }
+        }
+        return bestTab;
     }
 
     function setActiveDockTab(nextId, opts = {}) {
@@ -620,6 +654,29 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         }
     }
 
+    function activateDockSection(targetId) {
+        if (!targetId) return;
+        manualNavLockUntil = performance.now() + 850;
+        isSwipingTrack = false;
+        setActiveDockTab(targetId, { instant: false, forceCenter: true });
+
+        if (targetId === "top") {
+            headerRevealLockUntil = performance.now() + 500;
+            siteHeader.classList.remove("is-header-hidden");
+            window.scrollTo({ top: 0, behavior: "smooth" });
+            return;
+        }
+
+        const sectionEl = document.getElementById(targetId);
+        if (!sectionEl) return;
+        revealSectionAndChildren(sectionEl);
+        if (targetId === "manifesto") {
+            startManifestoTyping();
+        }
+        const topOffset = Math.max(0, sectionEl.getBoundingClientRect().top + window.scrollY - 22);
+        window.scrollTo({ top: topOffset, behavior: "smooth" });
+    }
+
     function computeCurrentSectionId() {
         const scrollY = window.scrollY;
         if (scrollY < 130) return "top";
@@ -637,97 +694,220 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     }
 
     function syncDockWithScroll(instant = false) {
-        if (window.innerWidth > 1100) return;
+        if (window.innerWidth > 1100 || (dragState && dragState.scrubbing)) return;
         updateDockScrollMask();
         if (performance.now() < manualNavLockUntil && !instant) return;
         const targetId = computeCurrentSectionId();
         setActiveDockTab(targetId, { instant, center: true });
     }
 
+    function updateScrubLens(clientX, stretchAmount = 0) {
+        if (!dragState) return;
+        const trackRect = track.getBoundingClientRect();
+        const nearest = findNearestTabByClientX(clientX);
+        const sampleW = (nearest && nearest.offsetWidth) || 62;
+        const rawLeft = (clientX - trackRect.left) + track.scrollLeft - sampleW / 2;
+        const maxLeft = Math.max(0, track.scrollWidth - sampleW);
+        let rubberLeft = rawLeft;
+        if (rawLeft < 0) rubberLeft = rawLeft * 0.24;
+        else if (rawLeft > maxLeft) rubberLeft = maxLeft + (rawLeft - maxLeft) * 0.24;
+
+        setLensRect(rubberLeft, sampleW, {
+            instant: false,
+            sx: Number((1 + stretchAmount).toFixed(3)),
+            sy: Number((1 - stretchAmount * 0.35).toFixed(3))
+        });
+
+        if (nearest && nearest !== dragState.hoveredTab) {
+            dragState.hoveredTab = nearest;
+            try {
+                if (navigator.vibrate) navigator.vibrate(5);
+            } catch {
+                /* ignore haptics error */
+            }
+        }
+        tabs.forEach((t) => t.classList.toggle("is-lens-over", t === dragState.hoveredTab));
+    }
+
+    function stopAutoPan() {
+        if (autoPanRaf) {
+            window.cancelAnimationFrame(autoPanRaf);
+            autoPanRaf = 0;
+        }
+    }
+
+    function runAutoPan() {
+        autoPanRaf = 0;
+        if (!dragState || !dragState.scrubbing) return;
+        const trackRect = track.getBoundingClientRect();
+        const maxScroll = track.scrollWidth - track.clientWidth;
+        if (maxScroll > 2) {
+            const relX = dragState.lastX - trackRect.left;
+            const edgeZone = 44;
+            let panDelta = 0;
+            if (relX < edgeZone && track.scrollLeft > 0) {
+                panDelta = -Math.max(1.5, ((edgeZone - relX) / edgeZone) * 7.5);
+            } else if (relX > trackRect.width - edgeZone && track.scrollLeft < maxScroll) {
+                panDelta = Math.max(1.5, ((relX - (trackRect.width - edgeZone)) / edgeZone) * 7.5);
+            }
+            if (panDelta !== 0) {
+                track.scrollLeft = Math.max(0, Math.min(maxScroll, track.scrollLeft + panDelta));
+                updateScrubLens(dragState.lastX, 0.04);
+            }
+        }
+        autoPanRaf = window.requestAnimationFrame(runAutoPan);
+    }
+
+    function beginScrubMode(clientX) {
+        if (!dragState || dragState.scrubbing) return;
+        dragState.scrubbing = true;
+        isSwipingTrack = false;
+        try {
+            track.setPointerCapture(dragState.pointerId);
+        } catch {
+            /* ignore pointer capture limitations */
+        }
+        dock.classList.add("is-scrubbing", "is-lifted");
+        tabs.forEach((t) => t.classList.remove("is-pressing"));
+        try {
+            if (navigator.vibrate) navigator.vibrate(8);
+        } catch {
+            /* ignore haptics error */
+        }
+        updateScrubLens(clientX, 0);
+        if (!autoPanRaf) autoPanRaf = window.requestAnimationFrame(runAutoPan);
+    }
+
     track.addEventListener("pointerdown", (event) => {
-        const tab = event.target.closest(".mob-dock-item");
+        if (event.pointerType === "mouse" && event.button !== 0) return;
+        if (window.innerWidth > 1100) return;
+        const startTab = event.target.closest(".mob-dock-item") || findNearestTabByClientX(event.clientX);
+        if (!startTab) return;
+
         dock.classList.add("is-lifted");
-        if (tab) tab.classList.add("is-pressing");
-        pointerTrack = {
-            id: event.pointerId,
+        startTab.classList.add("is-pressing");
+
+        const startedOnActive = startTab.classList.contains("is-active");
+        const holdDelay = startedOnActive ? 65 : 135;
+        const holdTimer = window.setTimeout(() => {
+            if (!dragState || dragState.pointerId !== event.pointerId || dragState.swipedTrack) return;
+            beginScrubMode(dragState.lastX);
+        }, holdDelay);
+
+        dragState = {
+            pointerId: event.pointerId,
             startX: event.clientX,
             startY: event.clientY,
+            lastX: event.clientX,
             moved: false,
-            tab
+            swipedTrack: false,
+            scrubbing: false,
+            startedOnActive,
+            startTab,
+            hoveredTab: startTab,
+            holdTimer
         };
-    }, { passive: true });
+    });
 
     window.addEventListener("pointermove", (event) => {
-        if (!pointerTrack || event.pointerId !== pointerTrack.id) return;
-        if (!pointerTrack.moved && Math.hypot(event.clientX - pointerTrack.startX, event.clientY - pointerTrack.startY) > 8) {
-            pointerTrack.moved = true;
-            isSwipingTrack = true;
-            tabs.forEach((t) => t.classList.remove("is-pressing"));
-        }
-    }, { passive: true });
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        const dx = event.clientX - dragState.startX;
+        const dy = event.clientY - dragState.startY;
+        const dist = Math.hypot(dx, dy);
 
-    const releaseDockPointer = (event) => {
-        if (!pointerTrack || event.pointerId !== pointerTrack.id) return;
-        const wasMoved = pointerTrack.moved;
-        pointerTrack = null;
-        dock.classList.remove("is-lifted");
-        tabs.forEach((t) => t.classList.remove("is-pressing"));
-        if (wasMoved) {
+        if (!dragState.moved && dist > 6) {
+            dragState.moved = true;
+            if (!dragState.scrubbing) {
+                if (dragState.startedOnActive) {
+                    window.clearTimeout(dragState.holdTimer);
+                    beginScrubMode(event.clientX);
+                } else {
+                    dragState.swipedTrack = true;
+                    isSwipingTrack = true;
+                    window.clearTimeout(dragState.holdTimer);
+                    dock.classList.remove("is-lifted");
+                    tabs.forEach((t) => t.classList.remove("is-pressing"));
+                }
+            }
+        }
+
+        if (!dragState.scrubbing) {
+            dragState.lastX = event.clientX;
+            return;
+        }
+
+        if (event.cancelable) event.preventDefault();
+        const vx = event.clientX - dragState.lastX;
+        dragState.lastX = event.clientX;
+        const stretch = Math.min(0.14, Math.abs(vx) * 0.008);
+        updateScrubLens(event.clientX, stretch);
+    }, { passive: false });
+
+    track.addEventListener("touchmove", (event) => {
+        if (dragState && dragState.scrubbing && event.cancelable) {
+            event.preventDefault();
+        }
+    }, { passive: false });
+
+    const finishDockPointer = (event, cancelled) => {
+        if (!dragState || event.pointerId !== dragState.pointerId) return;
+        window.clearTimeout(dragState.holdTimer);
+        stopAutoPan();
+        const finalState = dragState;
+        dragState = null;
+        try {
+            if (track.hasPointerCapture(event.pointerId)) track.releasePointerCapture(event.pointerId);
+        } catch {
+            /* ignore */
+        }
+
+        dock.classList.remove("is-lifted", "is-scrubbing");
+        tabs.forEach((t) => t.classList.remove("is-pressing", "is-lens-over"));
+
+        if (finalState.swipedTrack) {
             window.clearTimeout(swipeReleaseTimer);
             swipeReleaseTimer = window.setTimeout(() => {
                 isSwipingTrack = false;
             }, 420);
+            return;
+        }
+
+        if (cancelled) {
+            if (finalState.scrubbing) {
+                suppressDockClickUntil = Date.now() + 450;
+                const destTab = finalState.hoveredTab || finalState.startTab;
+                if (destTab) activateDockSection(destTab.dataset.dockTarget);
+            } else {
+                syncDockWithScroll(false);
+            }
+            return;
+        }
+
+        if (finalState.scrubbing || !finalState.moved) {
+            suppressDockClickUntil = Date.now() + 450;
+            const destTab = finalState.scrubbing ? (finalState.hoveredTab || finalState.startTab) : finalState.startTab;
+            if (destTab) activateDockSection(destTab.dataset.dockTarget);
         }
     };
-    window.addEventListener("pointerup", releaseDockPointer, { passive: true });
-    window.addEventListener("pointercancel", releaseDockPointer, { passive: true });
 
-    track.addEventListener("touchstart", () => {
-        isSwipingTrack = true;
-        window.clearTimeout(swipeReleaseTimer);
-    }, { passive: true });
-
-    track.addEventListener("touchend", () => {
-        window.clearTimeout(swipeReleaseTimer);
-        swipeReleaseTimer = window.setTimeout(() => {
-            isSwipingTrack = false;
-        }, 420);
-    }, { passive: true });
+    window.addEventListener("pointerup", (event) => finishDockPointer(event, false), { passive: true });
+    window.addEventListener("pointercancel", (event) => finishDockPointer(event, true), { passive: true });
 
     track.addEventListener("click", (event) => {
         const tab = event.target.closest(".mob-dock-item");
         if (!tab) return;
         event.preventDefault();
-
-        const targetId = tab.dataset.dockTarget;
-        manualNavLockUntil = performance.now() + 850;
-        isSwipingTrack = false;
-        setActiveDockTab(targetId, { instant: false, forceCenter: true });
-
-        if (targetId === "top") {
-            headerRevealLockUntil = performance.now() + 700;
-            siteHeader.classList.remove("is-header-hidden");
-            window.scrollTo({ top: 0, behavior: "smooth" });
-            window.history.replaceState(null, "", "#top");
-            return;
-        }
-
-        const sectionEl = document.getElementById(targetId);
-        if (!sectionEl) return;
-        revealSectionAndChildren(sectionEl);
-        if (targetId === "manifesto") {
-            startManifestoTyping();
-        }
-        const topOffset = Math.max(0, sectionEl.getBoundingClientRect().top + window.scrollY - 22);
-        window.scrollTo({ top: topOffset, behavior: "smooth" });
-        window.history.replaceState(null, "", `#${targetId}`);
+        if (Date.now() < suppressDockClickUntil) return;
+        activateDockSection(tab.dataset.dockTarget);
     });
 
     const siteNameLink = document.querySelector(".site-name");
     if (siteNameLink) {
-        siteNameLink.addEventListener("click", () => {
-            headerRevealLockUntil = performance.now() + 700;
+        siteNameLink.addEventListener("click", (event) => {
+            event.preventDefault();
+            headerRevealLockUntil = performance.now() + 500;
             siteHeader.classList.remove("is-header-hidden");
+            window.scrollTo({ top: 0, behavior: "smooth" });
             if (window.innerWidth <= 1100) {
                 manualNavLockUntil = performance.now() + 850;
                 setActiveDockTab("top", { instant: false, forceCenter: true });
@@ -756,15 +936,27 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     }
 }());
 
-// This makes the footer control reliably return to the top even when hash navigation is interrupted.
+// This keeps the footer control cleanly scrolling to top without dirtying the URL bar.
 const backToTop = document.querySelector("#back-to-top");
 if (backToTop) {
     backToTop.addEventListener("click", (event) => {
         event.preventDefault();
         window.scrollTo({ top: 0, behavior: "smooth" });
-        window.history.replaceState(null, "", "#top");
     });
 }
+
+// This keeps internal section clicks (desktop nav and hero CTA) smooth with a clean URL bar.
+document.querySelectorAll(".site-nav a[href^='#'], .hero-link[href^='#']").forEach((link) => {
+    link.addEventListener("click", (event) => {
+        const href = link.getAttribute("href");
+        if (!href || href === "#top") return;
+        const target = document.querySelector(href);
+        if (!target) return;
+        event.preventDefault();
+        revealSectionAndChildren(target);
+        target.scrollIntoView({ behavior: "smooth" });
+    });
+});
 
 // This turns the footer signature into a short, celebratory route back to the top.
 const loveEasterEgg = document.querySelector("#love-easter-egg");
