@@ -1065,17 +1065,22 @@ let syncMobileDockToTarget = null;
         let edgeTargetVel = 0;
 
         if (maxScroll > 2) {
+            // Decay velocity estimate smoothly if finger pauses on the capsule without lifting.
+            if (now - dragState.lastMoveTime > 40 && Math.abs(dragState.emaVx) > 0.01) {
+                dragState.emaVx *= Math.pow(0.015, dt);
+            }
+
             const relX = Math.max(0, Math.min(trackWidth, dragState.lastX - trackLeft));
             const edgeZone = Math.min(110, trackWidth * 0.32);
             const extremeZone = 34;
-            const netDisp = dragState.lastX - dragState.scrubStartX;
+            const dirDisp = dragState.lastX - dragState.dirAnchorX;
 
-            if (relX < edgeZone && track.scrollLeft > 0 && (netDisp < -72 || relX < extremeZone)) {
+            if (relX < edgeZone && track.scrollLeft > 0 && (dirDisp < -48 || (relX < extremeZone && dragState.activeDir <= 0))) {
                 const p = 1 - Math.min(1, relX / edgeZone);
                 const speedBoost = Math.min(680, Math.abs(Math.min(0, dragState.emaVx)) * 340);
                 const vMax = 960 + speedBoost;
                 edgeTargetVel = -vMax * (p * p);
-            } else if (relX > trackWidth - edgeZone && track.scrollLeft < maxScroll && (netDisp > 72 || relX > trackWidth - extremeZone)) {
+            } else if (relX > trackWidth - edgeZone && track.scrollLeft < maxScroll && (dirDisp > 48 || (relX > trackWidth - extremeZone && dragState.activeDir >= 0))) {
                 const distFromRight = trackWidth - relX;
                 const p = 1 - Math.min(1, distFromRight / edgeZone);
                 const speedBoost = Math.min(680, Math.max(0, dragState.emaVx) * 340);
@@ -1114,6 +1119,9 @@ let syncMobileDockToTarget = null;
         const now = performance.now();
         dragState.scrubbing = true;
         dragState.scrubStartX = clientX;
+        dragState.dirAnchorX = clientX;
+        dragState.peakX = clientX;
+        dragState.activeDir = 0;
         dragState.lastMoveTime = now;
         dragState.lastPanTime = now;
         dragState.emaVx = 0;
@@ -1166,6 +1174,9 @@ let syncMobileDockToTarget = null;
             startY: event.clientY,
             lastX: event.clientX,
             scrubStartX: event.clientX,
+            dirAnchorX: event.clientX,
+            peakX: event.clientX,
+            activeDir: 0,
             lastMoveTime: now,
             lastPanTime: now,
             emaVx: 0,
@@ -1217,7 +1228,50 @@ let syncMobileDockToTarget = null;
         dragState.lastMoveTime = now;
 
         const instVx = stepX / dtMs;
+        if (dtMs > 45) {
+            dragState.emaVx *= 0.2;
+        }
         dragState.emaVx = dragState.emaVx * 0.52 + instVx * 0.48;
+
+        // Bidirectional turnaround anchor: reversing by >=10px resets the origin cleanly in either direction.
+        const REVERSAL_PX = 10;
+        if (stepX > 0) {
+            if (dragState.activeDir === 0) {
+                dragState.activeDir = 1;
+                dragState.peakX = event.clientX;
+            } else if (dragState.activeDir === 1) {
+                if (event.clientX > dragState.peakX) dragState.peakX = event.clientX;
+            } else {
+                if (event.clientX < dragState.peakX) {
+                    dragState.peakX = event.clientX;
+                } else if (event.clientX - dragState.peakX >= REVERSAL_PX) {
+                    dragState.activeDir = 1;
+                    dragState.dirAnchorX = dragState.peakX;
+                    dragState.peakX = event.clientX;
+                    dragState.flingBoost = 0;
+                    dragState.panVel *= 0.2;
+                    dragState.emaVx = Math.max(0, instVx);
+                }
+            }
+        } else if (stepX < 0) {
+            if (dragState.activeDir === 0) {
+                dragState.activeDir = -1;
+                dragState.peakX = event.clientX;
+            } else if (dragState.activeDir === -1) {
+                if (event.clientX < dragState.peakX) dragState.peakX = event.clientX;
+            } else {
+                if (event.clientX > dragState.peakX) {
+                    dragState.peakX = event.clientX;
+                } else if (dragState.peakX - event.clientX >= REVERSAL_PX) {
+                    dragState.activeDir = -1;
+                    dragState.dirAnchorX = dragState.peakX;
+                    dragState.peakX = event.clientX;
+                    dragState.flingBoost = 0;
+                    dragState.panVel *= 0.2;
+                    dragState.emaVx = Math.min(0, instVx);
+                }
+            }
+        }
 
         // Cancel opposing momentum immediately when the user reverses direction
         if (stepX !== 0 && dragState.flingBoost !== 0 && Math.sign(stepX) !== Math.sign(dragState.flingBoost)) {
@@ -1225,21 +1279,21 @@ let syncMobileDockToTarget = null;
             dragState.panVel *= 0.25;
         }
 
-        // Proportional scroll coupling: steady across nearby ~2 tabs (<128px), smoothly joins beyond
-        const netDisp = event.clientX - dragState.scrubStartX;
-        const absDisp = Math.abs(netDisp);
+        // Bidirectional proportional scroll coupling measured from the active directional anchor.
+        const dirDisp = event.clientX - dragState.dirAnchorX;
+        const absDisp = Math.abs(dirDisp);
         const maxScroll = Math.max(0, getDockContentWidth() - cachedTrackWidth);
-        if (maxScroll > 2 && absDisp > 128 && stepX !== 0 && Math.sign(stepX) === Math.sign(netDisp)) {
-            const ramp = Math.min(1, (absDisp - 128) / 84);
+        if (maxScroll > 2 && absDisp > 76 && stepX !== 0 && Math.sign(stepX) === Math.sign(dirDisp)) {
+            const ramp = Math.min(1, (absDisp - 76) / 84);
             const canScrollDir = (stepX < 0 && track.scrollLeft > 0) || (stepX > 0 && track.scrollLeft < maxScroll);
             if (canScrollDir) {
-                track.scrollLeft = Math.max(0, Math.min(maxScroll, track.scrollLeft + stepX * (0.9 * ramp)));
+                track.scrollLeft = Math.max(0, Math.min(maxScroll, track.scrollLeft + stepX * (0.95 * ramp)));
             }
         }
 
-        // Spontaneous fast-swipe momentum boost (Apple-style velocity intent)
-        if (Math.abs(dragState.emaVx) > 0.42 && absDisp > 64 && Math.sign(dragState.emaVx) === Math.sign(netDisp)) {
-            const excess = Math.min(2.4, Math.abs(dragState.emaVx) - 0.42);
+        // Spontaneous fast-swipe momentum boost (Apple-style velocity intent) in both directions.
+        if (Math.abs(dragState.emaVx) > 0.36 && absDisp > 44 && Math.sign(dragState.emaVx) === Math.sign(dirDisp)) {
+            const excess = Math.min(2.4, Math.abs(dragState.emaVx) - 0.36);
             dragState.flingBoost = Math.sign(dragState.emaVx) * (420 + excess * 520);
         }
 
