@@ -59,15 +59,133 @@ const sectionObserver = new IntersectionObserver((entries) => {
 // This starts observing every section that appears in the navigation.
 observedSections.forEach((section) => sectionObserver.observe(section));
 
+// Shared layout metrics and GPU-paced smooth scroll controller.
+const reducedMotionMedia = window.matchMedia("(prefers-reduced-motion: reduce)");
+const layoutRefreshCallbacks = [];
+let cachedViewportWidth = window.innerWidth;
+let cachedViewportHeight = window.innerHeight;
+let activeScrollAnimRaf = 0;
+let activeScrollCleanup = null;
+
+function notifyLayoutRefresh() {
+    cachedViewportWidth = window.innerWidth;
+    cachedViewportHeight = window.innerHeight;
+    for (const cb of layoutRefreshCallbacks) {
+        cb();
+    }
+}
+
+function cancelActiveSmoothScroll() {
+    if (activeScrollAnimRaf) {
+        window.cancelAnimationFrame(activeScrollAnimRaf);
+        activeScrollAnimRaf = 0;
+    }
+    if (activeScrollCleanup) {
+        activeScrollCleanup();
+        activeScrollCleanup = null;
+    }
+    document.documentElement.classList.remove("is-js-scrolling", "is-fast-jumping");
+}
+
+function smoothScrollToY(targetY, opts = {}) {
+    cancelActiveSmoothScroll();
+    const destY = Math.max(0, Math.round(targetY));
+    const startY = Math.max(0, window.scrollY);
+    const distance = Math.abs(destY - startY);
+
+    if (distance < 2 || reducedMotionMedia.matches) {
+        window.scrollTo({ top: destY, behavior: "auto" });
+        if (opts.onComplete) opts.onComplete();
+        return 0;
+    }
+
+    const duration = opts.duration != null
+        ? opts.duration
+        : Math.max(260, Math.min(620, Math.round(240 + Math.sqrt(distance) * 3.15)));
+
+    document.documentElement.classList.add("is-js-scrolling");
+    if (opts.fastJump) {
+        document.documentElement.classList.add("is-fast-jumping");
+    }
+
+    let listenersAttached = false;
+    const onUserInterrupt = () => {
+        cancelActiveSmoothScroll();
+    };
+    const cleanup = () => {
+        if (listenersAttached) {
+            window.removeEventListener("wheel", onUserInterrupt);
+            window.removeEventListener("touchstart", onUserInterrupt);
+            listenersAttached = false;
+        }
+        document.documentElement.classList.remove("is-js-scrolling", "is-fast-jumping");
+    };
+    activeScrollCleanup = cleanup;
+
+    const startTime = performance.now();
+    const step = (now) => {
+        if (!listenersAttached) {
+            listenersAttached = true;
+            window.addEventListener("wheel", onUserInterrupt, { passive: true, once: true });
+            window.addEventListener("touchstart", onUserInterrupt, { passive: true, once: true });
+        }
+
+        const elapsed = Math.max(0, now - startTime);
+        const t = Math.min(1, elapsed / duration);
+        const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        window.scrollTo(0, startY + (destY - startY) * eased);
+
+        if (t < 1) {
+            activeScrollAnimRaf = window.requestAnimationFrame(step);
+        } else {
+            activeScrollAnimRaf = 0;
+            cleanup();
+            activeScrollCleanup = null;
+            window.scrollTo(0, destY);
+            if (opts.onComplete) opts.onComplete();
+        }
+    };
+
+    activeScrollAnimRaf = window.requestAnimationFrame(step);
+    return duration;
+}
+
+function warmSectionImages(sectionEl) {
+    if (!sectionEl) return;
+    sectionEl.querySelectorAll("img").forEach((img) => {
+        if (img.loading === "lazy") img.loading = "eager";
+        if (typeof img.decode === "function" && !img.complete) {
+            img.decode().catch(() => {});
+        }
+    });
+}
+
+function revealUpToY(maxY) {
+    revealTargets.forEach((el) => {
+        if (el.offsetTop <= maxY) {
+            el.classList.add("is-revealed");
+            revealObserver.unobserve(el);
+        }
+    });
+    detailRevealTargets.forEach((el) => {
+        const parentSec = el.closest("section");
+        if (!parentSec || parentSec.offsetTop <= maxY) {
+            el.classList.add("is-revealed");
+            detailRevealObserver.unobserve(el);
+        }
+    });
+}
+
 // This checks the scroll position whenever the visitor moves through the page.
 const siteHeader = document.querySelector(".site-header");
 let lastCompactScrollY = Math.max(0, window.scrollY);
 let compactScrollDir = 0;
 let compactDirOriginY = Math.max(0, window.scrollY);
 let headerRevealLockUntil = 0;
+let navScrollRaf = 0;
 
 function updateNavigationPosition() {
-    const isDesktop = window.innerWidth >= 1101;
+    const isDesktop = cachedViewportWidth >= 1101;
     siteHeader.classList.toggle("nav-sidebar", isDesktop && window.scrollY > 260);
 
     if (isDesktop) {
@@ -121,8 +239,14 @@ function updateNavigationPosition() {
 // This sets the correct navigation position on the first page load.
 updateNavigationPosition();
 
-// This keeps the navigation position in sync with scrolling.
-window.addEventListener("scroll", updateNavigationPosition, { passive: true });
+// This keeps the navigation position in sync with scrolling at most once per animation frame.
+window.addEventListener("scroll", () => {
+    if (navScrollRaf) return;
+    navScrollRaf = window.requestAnimationFrame(() => {
+        navScrollRaf = 0;
+        updateNavigationPosition();
+    });
+}, { passive: true });
 
 // This keeps mobile reveals snappy while leaving desktop reveal thresholds untouched.
 const isCompactViewport = window.innerWidth <= 1100;
@@ -293,7 +417,7 @@ function startManifestoTyping() {
 // This waits until the note's actual text has reached the visitor's reading area.
 const manifestoObserver = new IntersectionObserver((entries) => {
     entries.forEach((entry) => {
-        if (entry.isIntersecting && !manifestoHasStarted) {
+        if (entry.isIntersecting && !manifestoHasStarted && !activeScrollAnimRaf) {
             startManifestoTyping();
         }
     });
@@ -341,13 +465,49 @@ function syncStallFlipHeight() {
 }
 
 syncStallFlipHeight();
-window.addEventListener("load", syncStallFlipHeight);
-window.addEventListener("resize", () => {
+let resizeDebounceRaf = 0;
+window.addEventListener("load", () => {
     syncStallFlipHeight();
-    revealVisibleOnCompact();
+    notifyLayoutRefresh();
+    const lazyImages = Array.from(document.querySelectorAll("img[loading='lazy']"));
+    let idx = 0;
+    const warmNext = () => {
+        if (idx >= lazyImages.length) return;
+        const img = lazyImages[idx++];
+        img.loading = "eager";
+        const scheduleNext = () => {
+            if ("requestIdleCallback" in window) {
+                window.requestIdleCallback(warmNext, { timeout: 1200 });
+            } else {
+                window.setTimeout(warmNext, 80);
+            }
+        };
+        if (typeof img.decode === "function") {
+            img.decode().catch(() => {}).finally(scheduleNext);
+        } else {
+            scheduleNext();
+        }
+    };
+    if ("requestIdleCallback" in window) {
+        window.requestIdleCallback(warmNext, { timeout: 1500 });
+    } else {
+        window.setTimeout(warmNext, 500);
+    }
+});
+window.addEventListener("resize", () => {
+    if (resizeDebounceRaf) return;
+    resizeDebounceRaf = window.requestAnimationFrame(() => {
+        resizeDebounceRaf = 0;
+        syncStallFlipHeight();
+        revealVisibleOnCompact();
+        notifyLayoutRefresh();
+    });
 }, { passive: true });
 if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(syncStallFlipHeight);
+    document.fonts.ready.then(() => {
+        syncStallFlipHeight();
+        notifyLayoutRefresh();
+    });
 }
 
 // This wires reliable tap-to-open and tap-to-close behavior for the IPMAT countdown tooltip on touch devices.
@@ -459,6 +619,9 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         }
     }
 }());
+
+// Helper hook so footer/top buttons keep the mobile glass pill synced during smooth jumps.
+let syncMobileDockToTarget = null;
 
 // This builds the 10-item sliding Apple Liquid Glass bottom dock for screens <= 1100px.
 (function initMobileLiquidDock() {
@@ -574,6 +737,8 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         .filter((item) => item.el);
 
     let activeId = "top";
+    let activeTabEl = tabs[0] || null;
+    let hoveredTabEl = null;
     let manualNavLockUntil = 0;
     let isSwipingTrack = false;
     let swipeReleaseTimer = 0;
@@ -583,43 +748,133 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     let autoPanRaf = 0;
     let scrollSpyRaf = 0;
 
+    let cachedTabMetrics = [];
+    const tabMetricById = new Map();
+    let cachedTrackWidth = 0;
+    let cachedContentWidth = 0;
+    let cachedTrackRectLeft = 0;
+    let cachedTrackRectWidth = 0;
+    let cachedDocScrollHeight = 0;
+    let cachedSectionOffsets = [];
+    let lastLensLeft = -9999;
+    let lastLensWidth = -1;
+    let lastLensSx = "";
+    let lastLensSy = "";
+    let hasRenderedLens = false;
+    let instantRafA = 0;
+    let instantRafB = 0;
+
     function getDockContentWidth() {
-        const lastTab = tabs[tabs.length - 1];
-        return lastTab ? (lastTab.offsetLeft + lastTab.offsetWidth) : track.clientWidth;
+        return cachedContentWidth || track.clientWidth;
     }
 
     function updateDockScrollMask() {
-        dock.classList.toggle("is-scrollable", getDockContentWidth() > track.clientWidth + 4);
+        dock.classList.toggle("is-scrollable", getDockContentWidth() > cachedTrackWidth + 4);
+    }
+
+    function refreshDockMetrics() {
+        if (cachedViewportWidth > 1100) return;
+        cachedTrackWidth = track.clientWidth;
+        const trackRect = track.getBoundingClientRect();
+        cachedTrackRectLeft = trackRect.left;
+        cachedTrackRectWidth = trackRect.width;
+        cachedTabMetrics = tabs.map((tab) => ({
+            tab,
+            id: tab.dataset.dockTarget,
+            left: tab.offsetLeft,
+            width: tab.offsetWidth
+        }));
+        tabMetricById.clear();
+        for (const m of cachedTabMetrics) {
+            tabMetricById.set(m.id, m);
+        }
+        const lastMetric = cachedTabMetrics[cachedTabMetrics.length - 1];
+        cachedContentWidth = lastMetric ? (lastMetric.left + lastMetric.width) : cachedTrackWidth;
+        cachedDocScrollHeight = document.documentElement.scrollHeight;
+        cachedSectionOffsets = sectionTargets.map((item) => ({
+            id: item.id,
+            offsetTop: item.el.offsetTop
+        }));
+        updateDockScrollMask();
+    }
+
+    function clearInstantRafs() {
+        if (instantRafA) {
+            window.cancelAnimationFrame(instantRafA);
+            instantRafA = 0;
+        }
+        if (instantRafB) {
+            window.cancelAnimationFrame(instantRafB);
+            instantRafB = 0;
+        }
     }
 
     function setLensRect(leftPx, widthPx, opts = {}) {
-        if (window.innerWidth > 1100) return;
-        if (opts.instant) lens.classList.add("is-instant");
-        else lens.classList.remove("is-instant");
+        if (cachedViewportWidth > 1100) return;
+        clearInstantRafs();
 
-        lens.style.width = `${Math.max(46, widthPx).toFixed(1)}px`;
-        lens.style.setProperty("--lens-x", `${leftPx.toFixed(1)}px`);
-        if (opts.sx != null && opts.sy != null) {
-            lens.style.setProperty("--lens-sx", String(opts.sx));
-            lens.style.setProperty("--lens-sy", String(opts.sy));
+        if (opts.instant) {
+            lens.classList.add("is-instant");
         } else {
-            lens.style.removeProperty("--lens-sx");
-            lens.style.removeProperty("--lens-sy");
+            lens.classList.remove("is-instant");
         }
+
+        const nextWidth = Math.max(46, Math.round(widthPx * 10) / 10);
+        const nextLeft = Math.round(leftPx * 10) / 10;
+
+        if (Math.abs(nextWidth - lastLensWidth) >= 0.4) {
+            lastLensWidth = nextWidth;
+            lens.style.width = `${nextWidth.toFixed(1)}px`;
+        }
+        if (Math.abs(nextLeft - lastLensLeft) >= 0.1) {
+            lastLensLeft = nextLeft;
+            lens.style.setProperty("--lens-x", `${nextLeft.toFixed(1)}px`);
+        }
+
+        const nextSx = opts.sx != null ? String(opts.sx) : "";
+        const nextSy = opts.sy != null ? String(opts.sy) : "";
+        if (nextSx !== lastLensSx) {
+            lastLensSx = nextSx;
+            if (nextSx) lens.style.setProperty("--lens-sx", nextSx);
+            else lens.style.removeProperty("--lens-sx");
+        }
+        if (nextSy !== lastLensSy) {
+            lastLensSy = nextSy;
+            if (nextSy) lens.style.setProperty("--lens-sy", nextSy);
+            else lens.style.removeProperty("--lens-sy");
+        }
+
         if (!lens.classList.contains("is-ready")) {
             lens.classList.add("is-ready");
         }
+
         if (opts.instant) {
-            void lens.offsetWidth;
-            lens.classList.remove("is-instant");
+            if (!hasRenderedLens) {
+                hasRenderedLens = true;
+                instantRafA = window.requestAnimationFrame(() => {
+                    instantRafA = 0;
+                    lens.classList.remove("is-instant");
+                });
+            } else {
+                instantRafA = window.requestAnimationFrame(() => {
+                    instantRafA = 0;
+                    instantRafB = window.requestAnimationFrame(() => {
+                        instantRafB = 0;
+                        lens.classList.remove("is-instant");
+                    });
+                });
+            }
+        } else {
+            hasRenderedLens = true;
         }
     }
 
     function positionLensToTab(tabEl, opts = {}) {
-        if (!tabEl || window.innerWidth > 1100) return;
-        const w = tabEl.offsetWidth;
+        if (!tabEl || cachedViewportWidth > 1100) return;
+        const metric = tabMetricById.get(tabEl.dataset.dockTarget);
+        const w = metric ? metric.width : tabEl.offsetWidth;
         if (!w) return;
-        const x = tabEl.offsetLeft;
+        const x = metric ? metric.left : tabEl.offsetLeft;
         if (opts.pulseGlide) {
             dock.classList.add("is-gliding");
             window.clearTimeout(glideTimer);
@@ -629,10 +884,14 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     }
 
     function centerTabInTrack(tabEl, instant = false) {
-        if (!tabEl || isSwipingTrack || (dragState && dragState.scrubbing) || window.innerWidth > 1100) return;
-        const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
+        if (!tabEl || isSwipingTrack || (dragState && dragState.scrubbing) || cachedViewportWidth > 1100) return;
+        const trackWidth = cachedTrackWidth || track.clientWidth;
+        const maxScroll = Math.max(0, getDockContentWidth() - trackWidth);
         if (maxScroll <= 2) return;
-        const desired = tabEl.offsetLeft - (track.clientWidth - tabEl.offsetWidth) / 2;
+        const metric = tabMetricById.get(tabEl.dataset.dockTarget);
+        const tabLeft = metric ? metric.left : tabEl.offsetLeft;
+        const tabWidth = metric ? metric.width : tabEl.offsetWidth;
+        const desired = tabLeft - (trackWidth - tabWidth) / 2;
         const clamped = Math.max(0, Math.min(maxScroll, desired));
         try {
             track.scrollTo({ left: clamped, behavior: instant ? "auto" : "smooth" });
@@ -642,28 +901,37 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     }
 
     function findNearestTabByClientX(clientX) {
+        if (!cachedTabMetrics.length) return tabs[0];
+        const trackLeft = cachedTrackRectLeft || track.getBoundingClientRect().left;
+        const localX = clientX - trackLeft + track.scrollLeft;
         let bestTab = tabs[0];
         let bestDist = Infinity;
-        for (const tab of tabs) {
-            const r = tab.getBoundingClientRect();
-            const dist = Math.abs(clientX - (r.left + r.width / 2));
+        for (const m of cachedTabMetrics) {
+            const dist = Math.abs(localX - (m.left + m.width * 0.5));
             if (dist < bestDist) {
                 bestDist = dist;
-                bestTab = tab;
+                bestTab = m.tab;
             }
         }
         return bestTab;
     }
 
     function setActiveDockTab(nextId, opts = {}) {
-        const nextTab = tabs.find((t) => t.dataset.dockTarget === nextId) || tabs[0];
+        const nextMetric = tabMetricById.get(nextId) || cachedTabMetrics[0];
+        const nextTab = (nextMetric && nextMetric.tab) || tabs[0];
         if (!nextTab) return;
-        const prevIdx = tabs.findIndex((t) => t.dataset.dockTarget === activeId);
+        const prevIdx = activeTabEl ? tabs.indexOf(activeTabEl) : 0;
         const nextIdx = tabs.indexOf(nextTab);
         const changed = activeId !== nextId;
+        if (!changed && !opts.forceCenter && !opts.instant) return;
         activeId = nextId;
 
-        tabs.forEach((t) => t.classList.toggle("is-active", t === nextTab));
+        if (activeTabEl && activeTabEl !== nextTab) {
+            activeTabEl.classList.remove("is-active");
+        }
+        nextTab.classList.add("is-active");
+        activeTabEl = nextTab;
+
         positionLensToTab(nextTab, {
             instant: Boolean(opts.instant),
             pulseGlide: !opts.instant && changed && Math.abs(nextIdx - prevIdx) >= 1
@@ -675,37 +943,55 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
 
     function activateDockSection(targetId) {
         if (!targetId) return;
-        manualNavLockUntil = performance.now() + 850;
         isSwipingTrack = false;
         setActiveDockTab(targetId, { instant: false, forceCenter: true });
 
         if (targetId === "top") {
-            headerRevealLockUntil = performance.now() + 500;
+            const fastJump = window.scrollY > 900;
+            const duration = smoothScrollToY(0, {
+                fastJump,
+                onComplete: () => syncDockWithScroll(false)
+            });
+            manualNavLockUntil = performance.now() + duration + 80;
+            headerRevealLockUntil = performance.now() + Math.max(500, duration + 80);
             siteHeader.classList.remove("is-header-hidden");
-            window.scrollTo({ top: 0, behavior: "smooth" });
             return;
         }
 
         const sectionEl = document.getElementById(targetId);
         if (!sectionEl) return;
-        revealSectionAndChildren(sectionEl);
-        if (targetId === "manifesto") {
-            startManifestoTyping();
+        warmSectionImages(sectionEl);
+        const topOffset = Math.max(0, Math.round(sectionEl.offsetTop - 22));
+        const fastJump = Math.abs(topOffset - window.scrollY) > 900;
+        if (fastJump) {
+            document.documentElement.classList.add("is-fast-jumping");
+            revealUpToY(topOffset + 60);
         }
-        const topOffset = Math.max(0, sectionEl.getBoundingClientRect().top + window.scrollY - 22);
-        window.scrollTo({ top: topOffset, behavior: "smooth" });
+        revealSectionAndChildren(sectionEl);
+        const duration = smoothScrollToY(topOffset, {
+            fastJump,
+            onComplete: () => {
+                refreshDockMetrics();
+                if (targetId === "manifesto") {
+                    startManifestoTyping();
+                }
+                syncDockWithScroll(false);
+            }
+        });
+        manualNavLockUntil = performance.now() + duration + 80;
     }
 
     function computeCurrentSectionId() {
         const scrollY = window.scrollY;
         if (scrollY < 130) return "top";
-        if (scrollY + window.innerHeight >= document.documentElement.scrollHeight - 64) {
+        const docHeight = cachedDocScrollHeight || document.documentElement.scrollHeight;
+        if (scrollY + cachedViewportHeight >= docHeight - 64) {
             return "manifesto";
         }
-        const focusLine = scrollY + window.innerHeight * 0.34;
+        const focusLine = scrollY + cachedViewportHeight * 0.34;
         let current = "top";
-        for (const item of sectionTargets) {
-            if (item.el.offsetTop <= focusLine) {
+        for (const item of cachedSectionOffsets) {
+            if (item.offsetTop <= focusLine) {
                 current = item.id;
             }
         }
@@ -713,22 +999,34 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
     }
 
     function syncDockWithScroll(instant = false) {
-        if (window.innerWidth > 1100 || (dragState && dragState.scrubbing)) return;
-        updateDockScrollMask();
+        if (cachedViewportWidth > 1100 || (dragState && dragState.scrubbing)) return;
         if (performance.now() < manualNavLockUntil && !instant) return;
         const targetId = computeCurrentSectionId();
         setActiveDockTab(targetId, { instant, center: true });
     }
 
+    function setHoveredScrubTab(nextTab) {
+        if (hoveredTabEl && hoveredTabEl !== nextTab) {
+            hoveredTabEl.classList.remove("is-lens-over");
+        }
+        if (nextTab && nextTab !== hoveredTabEl) {
+            nextTab.classList.add("is-lens-over");
+        }
+        hoveredTabEl = nextTab || null;
+    }
+
     function updateScrubLens(clientX, stretchAmount = 0) {
         if (!dragState) return;
-        const trackRect = track.getBoundingClientRect();
-        const clampedClientX = Math.max(trackRect.left, Math.min(trackRect.right, clientX));
+        const trackLeft = cachedTrackRectLeft;
+        const trackWidth = cachedTrackRectWidth || cachedTrackWidth;
+        const trackRight = trackLeft + trackWidth;
+        const clampedClientX = Math.max(trackLeft, Math.min(trackRight, clientX));
         const nearest = findNearestTabByClientX(clampedClientX);
-        const sampleW = (nearest && nearest.offsetWidth) || 62;
+        const metric = nearest ? tabMetricById.get(nearest.dataset.dockTarget) : null;
+        const sampleW = (metric && metric.width) || 62;
         const contentW = getDockContentWidth();
         const maxLeft = Math.max(0, contentW - sampleW);
-        const rawLeft = (clampedClientX - trackRect.left) + track.scrollLeft - sampleW / 2;
+        const rawLeft = (clampedClientX - trackLeft) + track.scrollLeft - sampleW / 2;
         const clampedLeft = Math.max(0, Math.min(maxLeft, rawLeft));
 
         setLensRect(clampedLeft, sampleW, {
@@ -739,13 +1037,13 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
 
         if (nearest && nearest !== dragState.hoveredTab) {
             dragState.hoveredTab = nearest;
+            setHoveredScrubTab(nearest);
             try {
                 if (navigator.vibrate) navigator.vibrate(5);
             } catch {
                 /* ignore haptics error */
             }
         }
-        tabs.forEach((t) => t.classList.toggle("is-lens-over", t === dragState.hoveredTab));
     }
 
     function stopAutoPan() {
@@ -761,13 +1059,14 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         const dt = Math.min(0.05, Math.max(0.004, (now - dragState.lastPanTime) / 1000));
         dragState.lastPanTime = now;
 
-        const trackRect = track.getBoundingClientRect();
-        const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
+        const trackLeft = cachedTrackRectLeft;
+        const trackWidth = cachedTrackRectWidth || cachedTrackWidth;
+        const maxScroll = Math.max(0, getDockContentWidth() - (cachedTrackWidth || trackWidth));
         let edgeTargetVel = 0;
 
         if (maxScroll > 2) {
-            const relX = Math.max(0, Math.min(trackRect.width, dragState.lastX - trackRect.left));
-            const edgeZone = Math.min(110, trackRect.width * 0.32);
+            const relX = Math.max(0, Math.min(trackWidth, dragState.lastX - trackLeft));
+            const edgeZone = Math.min(110, trackWidth * 0.32);
             const extremeZone = 34;
             const netDisp = dragState.lastX - dragState.scrubStartX;
 
@@ -776,8 +1075,8 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
                 const speedBoost = Math.min(680, Math.abs(Math.min(0, dragState.emaVx)) * 340);
                 const vMax = 960 + speedBoost;
                 edgeTargetVel = -vMax * (p * p);
-            } else if (relX > trackRect.width - edgeZone && track.scrollLeft < maxScroll && (netDisp > 72 || relX > trackRect.width - extremeZone)) {
-                const distFromRight = trackRect.width - relX;
+            } else if (relX > trackWidth - edgeZone && track.scrollLeft < maxScroll && (netDisp > 72 || relX > trackWidth - extremeZone)) {
+                const distFromRight = trackWidth - relX;
                 const p = 1 - Math.min(1, distFromRight / edgeZone);
                 const speedBoost = Math.min(680, Math.max(0, dragState.emaVx) * 340);
                 const vMax = 960 + speedBoost;
@@ -826,8 +1125,12 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         } catch {
             /* ignore pointer capture limitations */
         }
+        const trackRect = track.getBoundingClientRect();
+        cachedTrackRectLeft = trackRect.left;
+        cachedTrackRectWidth = trackRect.width;
         dock.classList.add("is-scrubbing", "is-lifted");
         tabs.forEach((t) => t.classList.remove("is-pressing"));
+        setHoveredScrubTab(dragState.hoveredTab);
         try {
             if (navigator.vibrate) navigator.vibrate(8);
         } catch {
@@ -839,7 +1142,10 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
 
     track.addEventListener("pointerdown", (event) => {
         if (event.pointerType === "mouse" && event.button !== 0) return;
-        if (window.innerWidth > 1100) return;
+        if (cachedViewportWidth > 1100) return;
+        const trackRect = track.getBoundingClientRect();
+        cachedTrackRectLeft = trackRect.left;
+        cachedTrackRectWidth = trackRect.width;
         const startTab = event.target.closest(".mob-dock-item") || findNearestTabByClientX(event.clientX);
         if (!startTab) return;
 
@@ -922,7 +1228,7 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         // Proportional scroll coupling: steady across nearby ~2 tabs (<128px), smoothly joins beyond
         const netDisp = event.clientX - dragState.scrubStartX;
         const absDisp = Math.abs(netDisp);
-        const maxScroll = Math.max(0, getDockContentWidth() - track.clientWidth);
+        const maxScroll = Math.max(0, getDockContentWidth() - cachedTrackWidth);
         if (maxScroll > 2 && absDisp > 128 && stepX !== 0 && Math.sign(stepX) === Math.sign(netDisp)) {
             const ramp = Math.min(1, (absDisp - 128) / 84);
             const canScrollDir = (stepX < 0 && track.scrollLeft > 0) || (stepX > 0 && track.scrollLeft < maxScroll);
@@ -960,7 +1266,8 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         }
 
         dock.classList.remove("is-lifted", "is-scrubbing");
-        tabs.forEach((t) => t.classList.remove("is-pressing", "is-lens-over"));
+        tabs.forEach((t) => t.classList.remove("is-pressing"));
+        setHoveredScrubTab(null);
 
         if (finalState.swipedTrack) {
             window.clearTimeout(swipeReleaseTimer);
@@ -999,38 +1306,47 @@ document.querySelectorAll('a[href*="certificate-viewer.html"]').forEach((link) =
         activateDockSection(tab.dataset.dockTarget);
     });
 
+    syncMobileDockToTarget = (targetId, duration = 0) => {
+        if (cachedViewportWidth <= 1100) {
+            manualNavLockUntil = performance.now() + duration + 80;
+            setActiveDockTab(targetId, { instant: false, forceCenter: true });
+        }
+    };
+
     const siteNameLink = document.querySelector(".site-name");
     if (siteNameLink) {
         siteNameLink.addEventListener("click", (event) => {
             event.preventDefault();
-            headerRevealLockUntil = performance.now() + 500;
+            const duration = smoothScrollToY(0, {
+                fastJump: window.scrollY > 900,
+                onComplete: () => syncDockWithScroll(false)
+            });
+            headerRevealLockUntil = performance.now() + Math.max(500, duration + 80);
             siteHeader.classList.remove("is-header-hidden");
-            window.scrollTo({ top: 0, behavior: "smooth" });
-            if (window.innerWidth <= 1100) {
-                manualNavLockUntil = performance.now() + 850;
-                setActiveDockTab("top", { instant: false, forceCenter: true });
+            if (syncMobileDockToTarget) {
+                syncMobileDockToTarget("top", duration);
             }
         });
     }
 
     window.addEventListener("scroll", () => {
-        if (scrollSpyRaf || window.innerWidth > 1100) return;
+        if (scrollSpyRaf || cachedViewportWidth > 1100) return;
         scrollSpyRaf = window.requestAnimationFrame(() => {
             scrollSpyRaf = 0;
             syncDockWithScroll(false);
         });
     }, { passive: true });
 
-    window.addEventListener("resize", () => {
-        if (window.innerWidth <= 1100) {
+    layoutRefreshCallbacks.push(() => {
+        if (cachedViewportWidth <= 1100) {
+            refreshDockMetrics();
             syncDockWithScroll(true);
         }
-    }, { passive: true });
+    });
 
-    window.requestAnimationFrame(() => syncDockWithScroll(true));
-    window.addEventListener("load", () => syncDockWithScroll(true));
-    if (document.fonts && document.fonts.ready) {
-        document.fonts.ready.then(() => syncDockWithScroll(true));
+    if (cachedViewportWidth <= 1100) {
+        refreshDockMetrics();
+        syncDockWithScroll(true);
     }
 }());
 
@@ -1039,7 +1355,12 @@ const backToTop = document.querySelector("#back-to-top");
 if (backToTop) {
     backToTop.addEventListener("click", (event) => {
         event.preventDefault();
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        const duration = smoothScrollToY(0, { fastJump: window.scrollY > 900 });
+        headerRevealLockUntil = performance.now() + Math.max(500, duration + 80);
+        siteHeader.classList.remove("is-header-hidden");
+        if (syncMobileDockToTarget) {
+            syncMobileDockToTarget("top", duration);
+        }
     });
 }
 
@@ -1051,8 +1372,25 @@ document.querySelectorAll(".site-nav a[href^='#'], .hero-link[href^='#']").forEa
         const target = document.querySelector(href);
         if (!target) return;
         event.preventDefault();
+        warmSectionImages(target);
+        const destY = Math.max(0, Math.round(target.offsetTop));
+        const fastJump = Math.abs(destY - window.scrollY) > 900;
+        if (fastJump) {
+            document.documentElement.classList.add("is-fast-jumping");
+            revealUpToY(destY + 60);
+        }
         revealSectionAndChildren(target);
-        target.scrollIntoView({ behavior: "smooth" });
+        const duration = smoothScrollToY(destY, {
+            fastJump,
+            onComplete: () => {
+                if (href === "#manifesto") {
+                    startManifestoTyping();
+                }
+            }
+        });
+        if (syncMobileDockToTarget) {
+            syncMobileDockToTarget(href.slice(1), duration);
+        }
     });
 });
 
@@ -1088,9 +1426,14 @@ function launchHeartBurst() {
 
 // This keeps the motion respectful for visitors who prefer reduced animation.
 function returnToTopWithLove() {
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const duration = smoothScrollToY(0, { fastJump: window.scrollY > 900 });
+    headerRevealLockUntil = performance.now() + Math.max(500, duration + 80);
+    siteHeader.classList.remove("is-header-hidden");
+    if (syncMobileDockToTarget) {
+        syncMobileDockToTarget("top", duration);
+    }
 
-    if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!reducedMotionMedia.matches) {
         launchHeartBurst();
     }
 }
